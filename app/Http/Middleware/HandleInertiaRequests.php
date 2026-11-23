@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Models\WebsiteSetting;
 use App\Support\Access;
 use App\Support\AvanaNav;
+use App\Support\MetaAdvancedMatching;
 use App\Support\OnboardingStatus;
 use App\Support\PrivateFile;
 use App\Support\SubscriptionStatus;
@@ -99,6 +100,7 @@ class HandleInertiaRequests extends Middleware
                 'warning' => fn () => $this->session($request, 'warning'),
                 // One-time hand-off of a freshly issued tenant admin password.
                 'credentials' => fn () => $this->session($request, 'credentials'),
+                'metaPixelMatch' => fn () => $this->session($request, MetaAdvancedMatching::SESSION_KEY),
             ],
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];

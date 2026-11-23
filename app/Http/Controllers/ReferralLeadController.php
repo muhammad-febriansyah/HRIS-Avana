@@ -6,6 +6,7 @@ use App\Http\Middleware\CaptureReferral;
 use App\Models\Partner;
 use App\Models\ReferralLead;
 use App\Rules\PhoneNumber;
+use App\Support\MetaAdvancedMatching;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -56,6 +57,9 @@ class ReferralLeadController extends Controller
 
         ReferralLead::create([...$validated, 'partner_id' => $partner?->id]);
 
-        return back()->with('success', 'Data Anda sudah kami terima. Tim AvanaHR akan segera menghubungi Anda.');
+        return back()->with([
+            'success' => 'Data Anda sudah kami terima. Tim AvanaHR akan segera menghubungi Anda.',
+            ...MetaAdvancedMatching::flashData($validated['email'], $validated['phone']),
+        ]);
     }
 }

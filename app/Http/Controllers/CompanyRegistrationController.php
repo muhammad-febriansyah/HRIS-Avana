@@ -7,6 +7,7 @@ use App\Http\Middleware\CaptureReferral;
 use App\Models\Partner;
 use App\Models\TenantRegistration;
 use App\Rules\PhoneNumber;
+use App\Support\MetaAdvancedMatching;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -74,6 +75,9 @@ class CompanyRegistrationController extends Controller
             'status' => TenantRegistration::STATUS_PENDING,
         ]);
 
-        return back()->with('success', 'Pendaftaran diterima. Tim AvanaHR akan meninjau dan mengaktifkan akun Anda.');
+        return back()->with([
+            'success' => 'Pendaftaran diterima. Tim AvanaHR akan meninjau dan mengaktifkan akun Anda.',
+            ...MetaAdvancedMatching::flashData($validated['admin_email'], $validated['phone']),
+        ]);
     }
 }

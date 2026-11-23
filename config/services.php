@@ -68,4 +68,10 @@ return [
         'timeout' => (int) env('FACE_SERVICE_TIMEOUT', 20),
     ],
 
+    // Sends a hashed email and phone to Meta when a company registers. Off by
+    // default: the published privacy policy has to cover ad matching first.
+    'meta_pixel' => [
+        'advanced_matching' => (bool) env('META_PIXEL_ADVANCED_MATCHING', false),
+    ],
+
 ];

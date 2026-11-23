@@ -21,6 +21,20 @@ interface TenantAuth {
     tenant?: { name?: string; company_name?: string | null } | null;
 }
 
+const META_PIXEL_ID = '1423275373087087';
+
+type MetaPixel = (command: string, ...args: unknown[]) => void;
+
+/** SHA-256 hashes prepared by the server; plain values never reach the page. */
+interface MetaPixelMatch {
+    em: string;
+    ph: string;
+}
+
+function metaPixel(): MetaPixel | undefined {
+    return (window as Window & { fbq?: MetaPixel }).fbq;
+}
+
 function PublicPageViewTracker({
     initialComponent,
 }: {
@@ -33,13 +47,7 @@ function PublicPageViewTracker({
             return;
         }
 
-        const fbq = (
-            window as Window & {
-                fbq?: (command: string, eventName: string) => void;
-            }
-        ).fbq;
-
-        fbq?.('track', 'ViewContent');
+        metaPixel()?.('track', 'ViewContent');
     };
 
     useEffect(() => {
@@ -48,9 +56,27 @@ function PublicPageViewTracker({
             trackPublicPageView(initialComponent);
         }
 
-        return router.on('navigate', (event) => {
+        const stopTrackingViews = router.on('navigate', (event) => {
             trackPublicPageView(event.detail.page.component);
         });
+
+        const stopTrackingRegistrations = router.on('success', (event) => {
+            const flash = event.detail.page.props.flash as
+                | { metaPixelMatch?: MetaPixelMatch | null }
+                | undefined;
+
+            if (!flash?.metaPixelMatch) {
+                return;
+            }
+
+            metaPixel()?.('init', META_PIXEL_ID, flash.metaPixelMatch);
+            metaPixel()?.('track', 'CompleteRegistration');
+        });
+
+        return () => {
+            stopTrackingViews();
+            stopTrackingRegistrations();
+        };
     }, [initialComponent]);
 
     return null;
