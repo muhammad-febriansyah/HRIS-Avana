@@ -2,6 +2,9 @@
 
 namespace App\Concerns;
 
+use App\Casts\EncryptedDecimal;
+use App\Casts\EncryptedJson;
+use App\Casts\EncryptedString;
 use App\Models\AuditLog;
 use Illuminate\Database\Eloquent\Model;
 use Throwable;
@@ -34,6 +37,10 @@ trait Auditable
         'remember_token',
         'two_factor_secret',
         'two_factor_recovery_codes',
+        'payroll_pin',
+        'payroll_pin_set_at',
+        'payroll_pin_failed_attempts',
+        'payroll_pin_locked_until',
         'two_factor_confirmed_at',
     ];
 
@@ -113,7 +120,7 @@ trait Auditable
         }
 
         if ($action === 'deleted') {
-            $old = collect($model->getOriginal())->except($excluded)->all();
+            $old = collect(static::auditOriginal($model))->except($excluded)->all();
 
             return [$old, []];
         }
@@ -121,11 +128,46 @@ trait Auditable
         // updated: keep only the columns that actually changed.
         $changed = collect($model->getChanges())->except($excluded);
 
-        $old = collect($model->getOriginal())
+        $old = collect(static::auditOriginal($model))
             ->only($changed->keys()->all())
             ->all();
 
         return [$old, $changed->all()];
+    }
+
+    /**
+     * The pre-change values, with encrypted columns left as ciphertext.
+     *
+     * `getOriginal()` runs the casts, which would decrypt an encrypted column
+     * — a NIK, a salary total — into the audit table in plaintext. The new
+     * values are already raw ciphertext (`getAttributes()`/`getChanges()`), so
+     * the old ones must match.
+     *
+     * @return array<string, mixed>
+     */
+    protected static function auditOriginal(Model $model): array
+    {
+        $original = $model->getOriginal();
+
+        foreach ($model->getCasts() as $column => $cast) {
+            if (array_key_exists($column, $original) && static::isEncryptedCast($cast)) {
+                $original[$column] = $model->getRawOriginal($column);
+            }
+        }
+
+        return $original;
+    }
+
+    protected static function isEncryptedCast(mixed $cast): bool
+    {
+        if (! is_string($cast)) {
+            return false;
+        }
+
+        $type = explode(':', $cast, 2)[0];
+
+        return str_starts_with($type, 'encrypted')
+            || in_array($type, [EncryptedString::class, EncryptedDecimal::class, EncryptedJson::class], true);
     }
 
     /**

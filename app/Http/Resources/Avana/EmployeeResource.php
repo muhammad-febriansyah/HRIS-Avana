@@ -10,6 +10,7 @@ use App\Models\EmployeeDocument;
 use App\Models\LeaveRequest;
 use App\Models\PayrollRunItem;
 use App\Support\ContractType;
+use App\Support\PayrollPin;
 use App\Support\Pii;
 use App\Support\PrivateFile;
 use Carbon\CarbonInterface;
@@ -255,7 +256,10 @@ final class EmployeeResource extends JsonResource
                 ->map(fn (PayrollRunItem $item): array => [
                     'id' => $item->id,
                     'period' => $item->period?->name ?? '—',
-                    'net_salary_label' => 'Rp '.number_format((float) $item->net_salary, 0, ',', '.'),
+                    // Behind the Payroll PIN, the profile does not leak the net.
+                    'net_salary_label' => PayrollPin::isLocked($request, $request->user())
+                        ? PayrollPin::MASK
+                        : 'Rp '.number_format((float) $item->net_salary, 0, ',', '.'),
                     'status' => $item->run?->status ?? $item->status,
                     'status_label' => PayrollPeriodResource::statusLabel($item->run?->status ?? $item->status),
                 ])

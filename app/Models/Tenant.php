@@ -28,6 +28,7 @@ final class Tenant extends Model
             'requires_onboarding' => 'boolean',
             'is_primary' => 'boolean',
             'theme' => 'array',
+            'payroll_pin_enabled' => 'boolean',
         ];
     }
 

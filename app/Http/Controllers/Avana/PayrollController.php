@@ -43,6 +43,7 @@ use App\Support\Pph21Calculator;
 use App\Support\Pph21Ter;
 use App\Support\TaxForm1721;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
@@ -197,10 +198,9 @@ class PayrollController extends Controller
                 fn ($sub) => $sub->where('full_name', 'like', "%{$search}%")
                     ->orWhere('employee_number', 'like', "%{$search}%"),
             ))
-            ->when($scheme !== '', fn ($query) => $query->where('calculation_snapshot->tax->method', $scheme))
-            ->when($onlyPaid, fn ($query) => $query->where('net_salary', '>', 0))
-            ->orderByDesc('net_salary')
-            ->paginate($perPage)
+            ->when($scheme !== '', fn ($query) => $query->where('tax_method', $scheme))
+            // net_salary is encrypted: the filter and the sort run in PHP.
+            ->paginateByFigure('net_salary', $perPage, keep: $onlyPaid ? fn (float $net): bool => $net > 0 : null)
             ->withQueryString();
 
         $recipients = $recipientsPage === null ? [] : collect($recipientsPage->items())
@@ -374,16 +374,14 @@ class PayrollController extends Controller
             ];
         }
 
-        $itemTotals = DB::table('payroll_run_items')
-            ->where('payroll_run_id', $run->id)
-            ->selectRaw('COALESCE(SUM(bpjs_employee_total + bpjs_company_total), 0) AS bpjs')
-            ->selectRaw("COALESCE(SUM(CASE WHEN status = 'error' THEN 1 ELSE 0 END), 0) AS error_count")
-            ->first();
+        // The BPJS figures are encrypted, so they are added up here, not in SQL.
+        $items = PayrollRunItem::where('payroll_run_id', $run->id)
+            ->get(['id', 'status', 'bpjs_employee_total', 'bpjs_company_total']);
 
         $gross = (float) $run->total_gross;
         $tax = (float) $run->total_tax;
         $net = (float) $run->total_net;
-        $bpjs = (float) ($itemTotals->bpjs ?? 0);
+        $bpjs = (float) $items->sum(fn (PayrollRunItem $item): float => (float) $item->bpjs_employee_total + (float) $item->bpjs_company_total);
 
         return [
             'gross' => $gross,
@@ -393,7 +391,7 @@ class PayrollController extends Controller
             'bpjs' => $bpjs,
             'other_deduction' => max(0.0, $gross - $net - $tax - $bpjs),
             'employee_count' => (int) $run->employee_count,
-            'error_count' => (int) ($itemTotals->error_count ?? 0),
+            'error_count' => $items->where('status', 'error')->count(),
         ];
     }
 
@@ -489,24 +487,23 @@ class PayrollController extends Controller
             return [];
         }
 
-        return DB::table('payroll_run_items AS items')
-            ->join('employees AS employees', 'employees.id', '=', 'items.employee_id')
-            ->leftJoin('departments AS departments', 'departments.id', '=', 'employees.department_id')
-            ->where('items.payroll_run_id', $run->id)
-            ->groupBy('departments.id', 'departments.code', 'departments.name')
-            ->orderByDesc(DB::raw('SUM(items.gross_salary)'))
-            ->get([
-                DB::raw("COALESCE(departments.code, '—') AS code"),
-                DB::raw("COALESCE(departments.name, 'Tanpa Departemen') AS label"),
-                DB::raw('SUM(items.gross_salary) AS value'),
-                DB::raw('COUNT(items.id) AS employee_count'),
-            ])
-            ->map(fn (object $row): array => [
-                'code' => (string) $row->code,
-                'label' => (string) $row->label,
-                'value' => (float) $row->value,
-                'employee_count' => (int) $row->employee_count,
-            ])
+        // gross_salary is encrypted, so the grouping and the totals run in PHP.
+        return PayrollRunItem::where('payroll_run_id', $run->id)
+            ->with('employee:id,department_id', 'employee.department:id,code,name')
+            ->get(['id', 'employee_id', 'gross_salary'])
+            ->groupBy(fn (PayrollRunItem $item): string => (string) ($item->employee?->department_id ?? ''))
+            ->map(function (Collection $items): array {
+                $department = $items->first()->employee?->department;
+
+                return [
+                    'code' => (string) ($department->code ?? '—'),
+                    'label' => (string) ($department->name ?? 'Tanpa Departemen'),
+                    'value' => (float) self::sumFigure($items, 'gross_salary'),
+                    'employee_count' => $items->count(),
+                ];
+            })
+            ->sortByDesc('value')
+            ->values()
             ->all();
     }
 
@@ -1085,25 +1082,37 @@ class PayrollController extends Controller
     }
 
     /**
+     * Add up one decrypted figure across payslips, exactly (no float drift on
+     * a run of thousands of rupiah amounts with cents).
+     *
+     * @param  iterable<int, PayrollRunItem>  $items
+     */
+    private static function sumFigure(iterable $items, string $column): string
+    {
+        $total = BigDecimal::zero();
+
+        foreach ($items as $item) {
+            $total = $total->plus((string) $item->{$column});
+        }
+
+        return (string) $total;
+    }
+
+    /**
      * Re-add the run header from the rows it holds, and send it back to
      * "calculated" — an approval covers figures, and the figures moved.
      */
     private function refreshRunTotals(PayrollRun $run, int $runBy): void
     {
-        $totals = $run->items()
-            ->selectRaw('COALESCE(SUM(gross_salary), 0) AS gross')
-            ->selectRaw('COALESCE(SUM(total_deduction), 0) AS deduction')
-            ->selectRaw('COALESCE(SUM(pph21_total), 0) AS tax')
-            ->selectRaw('COALESCE(SUM(net_salary), 0) AS net')
-            ->selectRaw('COUNT(*) AS employee_count')
-            ->first();
+        // The figures are encrypted, so the header is added up in PHP.
+        $items = $run->items()->get(['id', 'gross_salary', 'total_deduction', 'pph21_total', 'net_salary']);
 
         $run->update([
-            'total_gross' => (float) $totals->gross,
-            'total_deduction' => (float) $totals->deduction,
-            'total_tax' => (float) $totals->tax,
-            'total_net' => (float) $totals->net,
-            'employee_count' => (int) $totals->employee_count,
+            'total_gross' => self::sumFigure($items, 'gross_salary'),
+            'total_deduction' => self::sumFigure($items, 'total_deduction'),
+            'total_tax' => self::sumFigure($items, 'pph21_total'),
+            'total_net' => self::sumFigure($items, 'net_salary'),
+            'employee_count' => $items->count(),
             'status' => 'calculated',
             'computed_at' => now(),
             'run_by' => $runBy,

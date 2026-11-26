@@ -2,19 +2,23 @@
 
 namespace App\Models;
 
+use App\Casts\EncryptedDecimal;
+use App\Concerns\HasEncryptedFigures;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 final class PayrollCorrection extends Model
 {
+    use HasEncryptedFigures;
+
     protected $guarded = [];
 
     protected function casts(): array
     {
         return [
             'correction_date' => 'date',
-            'amount' => 'decimal:2',
+            'amount' => EncryptedDecimal::class,
             'approved_at' => 'datetime',
         ];
     }

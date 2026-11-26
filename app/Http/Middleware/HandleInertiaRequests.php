@@ -11,6 +11,7 @@ use App\Support\Access;
 use App\Support\AvanaNav;
 use App\Support\MetaAdvancedMatching;
 use App\Support\OnboardingStatus;
+use App\Support\PayrollPin;
 use App\Support\PrivateFile;
 use App\Support\SubscriptionStatus;
 use App\Support\TenantTheme;
@@ -102,6 +103,9 @@ class HandleInertiaRequests extends Middleware
                 'credentials' => fn () => $this->session($request, 'credentials'),
                 'metaPixelMatch' => fn () => $this->session($request, MetaAdvancedMatching::SESSION_KEY),
             ],
+            // Whether the Payroll menu sits behind the PIN and is locked right
+            // now — read by the popup that intercepts navigation into it.
+            'payrollPin' => fn (): ?array => PayrollPin::state($request, $user),
             'sidebarOpen' => ! $request->hasCookie('sidebar_state') || $request->cookie('sidebar_state') === 'true',
         ];
     }

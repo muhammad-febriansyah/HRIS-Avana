@@ -58,8 +58,11 @@ return Application::configure(basePath: dirname(__DIR__))
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
+        // The Payroll PIN popup talks to its endpoints with useHttp, which
+        // reads a wrong PIN as a 422 field error — a redirect would land the
+        // popup on an HTML page instead.
         $exceptions->shouldRenderJsonWhen(
-            fn (Request $request) => $request->is('api/*'),
+            fn (Request $request) => $request->is('api/*', 'avana/payroll-pin', 'avana/payroll-pin/*'),
         );
 
         // A file bigger than post_max_size is dropped by PHP before Laravel

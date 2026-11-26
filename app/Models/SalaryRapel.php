@@ -2,19 +2,23 @@
 
 namespace App\Models;
 
+use App\Casts\EncryptedDecimal;
+use App\Concerns\HasEncryptedFigures;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 final class SalaryRapel extends Model
 {
+    use HasEncryptedFigures;
+
     protected $guarded = [];
 
     protected function casts(): array
     {
         return [
-            'old_amount' => 'decimal:2',
-            'new_amount' => 'decimal:2',
+            'old_amount' => EncryptedDecimal::class,
+            'new_amount' => EncryptedDecimal::class,
             'effective_from' => 'date',
             'posting_date' => 'date',
             'approved_at' => 'datetime',

@@ -275,9 +275,10 @@ class ReportStudioController extends Controller
                 ->where(function ($query) use ($todayStr): void {
                     $query->whereNull('effective_end_date')->orWhere('effective_end_date', '>=', $todayStr);
                 })
-                ->selectRaw('employee_id, SUM(amount) as total')
+                // amount is encrypted: totalled per employee in PHP.
+                ->get(['id', 'employee_id', 'amount'])
                 ->groupBy('employee_id')
-                ->pluck('total', 'employee_id');
+                ->map(fn ($rows): float => (float) $rows->sum(fn (EmployeeSalaryComponent $row): float => (float) $row->amount));
 
         // Latest publishable (completed + calibrated) review per employee.
         $skor = PerformanceReview::forTenant($tenantId)

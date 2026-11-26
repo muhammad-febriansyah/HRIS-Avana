@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Settings\PayrollPinSettingsController;
 use App\Http\Controllers\Settings\ProfileController;
 use App\Http\Controllers\Settings\SecurityController;
 use Illuminate\Auth\Middleware\RequirePassword;
@@ -40,6 +41,14 @@ Route::middleware(['auth', 'verified'])->group(function () {
 
         Route::delete('settings/security/perangkat/{device}', [SecurityController::class, 'destroyDevice'])
             ->name('security.devices.destroy');
+
+        // Payroll PIN, company side: the tenant switch and an admin's reset of
+        // a colleague's forgotten PIN.
+        Route::put('settings/security/pin-payroll', [PayrollPinSettingsController::class, 'update'])
+            ->name('security.payroll-pin.update');
+
+        Route::delete('settings/security/pin-payroll/{member}', [PayrollPinSettingsController::class, 'reset'])
+            ->name('security.payroll-pin.reset');
     });
 });
 

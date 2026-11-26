@@ -223,4 +223,40 @@ return [
         'window_hours' => (int) env('SECURITY_ANOMALY_WINDOW_HOURS', 24),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Payroll Figures
+    |--------------------------------------------------------------------------
+    |
+    | Every salary figure — payslip lines, salary components, run totals — is
+    | encrypted at rest with a key of its own, so a leaked database dump or an
+    | SQL injection reads ciphertext, and a leaked APP_KEY alone opens nothing.
+    | Generate one with `php artisan avana:payroll-key`, and keep a copy off
+    | the server: losing it makes every stored salary unreadable.
+    |
+    | `previous_keys` (comma-separated) still decrypt, so the key can be
+    | rotated without a flag day; new writes always use the current key.
+    |
+    | The PIN is the second layer, and optional: a tenant admin turns it on,
+    | after which the Payroll menu asks for a six-digit PIN once per sitting.
+    |
+    */
+
+    'payroll' => [
+        'encryption_key' => env('PAYROLL_ENCRYPTION_KEY'),
+
+        'previous_keys' => array_values(array_filter(
+            explode(',', (string) env('PAYROLL_ENCRYPTION_PREVIOUS_KEYS', '')),
+        )),
+
+        'pin' => [
+            // Minutes of payroll inactivity before the PIN is asked again.
+            'idle_minutes' => (int) env('PAYROLL_PIN_IDLE_MINUTES', 15),
+
+            // Wrong PINs in a row before the PIN is frozen, and for how long.
+            'max_attempts' => (int) env('PAYROLL_PIN_MAX_ATTEMPTS', 5),
+            'lockout_minutes' => (int) env('PAYROLL_PIN_LOCKOUT_MINUTES', 15),
+        ],
+    ],
+
 ];

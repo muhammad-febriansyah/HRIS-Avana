@@ -21,6 +21,7 @@ use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Support\AvanaNav;
+use App\Support\PayrollPin;
 use App\Support\PrivateFile;
 use App\Support\TenantTime;
 use Illuminate\Http\RedirectResponse;
@@ -915,7 +916,10 @@ class DashboardController extends Controller
             ],
             [
                 'label' => $payrollLabel,
-                'value' => $this->formatRupiahCompact($payrollNet),
+                // Behind the Payroll PIN, the dashboard does not leak the total.
+                'value' => PayrollPin::isLocked(request(), request()->user())
+                    ? PayrollPin::MASK
+                    : $this->formatRupiahCompact($payrollNet),
                 'icon' => 'wallet',
                 'iconBg' => 'rgba(110,155,230,.16)',
                 'iconColor' => '#2F54C9',

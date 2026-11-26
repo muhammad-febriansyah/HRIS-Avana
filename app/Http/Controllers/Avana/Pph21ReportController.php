@@ -10,9 +10,11 @@ use App\Models\PayrollRunItem;
 use App\Models\TaxPeriodCompliance;
 use App\Models\TaxProfile;
 use App\Models\User;
+use App\Support\EncryptedFigureBuilder;
 use App\Support\FeatureGate;
 use App\Support\Pph21Ter;
 use Barryvdh\DomPDF\Facade\Pdf;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -217,8 +219,7 @@ class Pph21ReportController extends Controller
         ];
 
         $query = $this->itemQuery($tenantId, $selected)
-            ->with(['employee:id,full_name,employee_number', 'run:id,status'])
-            ->orderByDesc('pph21_total');
+            ->with(['employee:id,full_name,employee_number', 'run:id,status']);
 
         $profiles = $this->profilesFor($tenantId);
 
@@ -252,7 +253,8 @@ class Pph21ReportController extends Controller
                 $out = fopen('php://output', 'w');
                 fputcsv($out, $header);
 
-                $query->chunk(500, function ($rows) use ($out, $mapper): void {
+                // pph21_total is encrypted: ordered in PHP, highest first.
+                $query->chunkByFigure('pph21_total', 500, function ($rows) use ($out, $mapper): void {
                     foreach ($rows as $row) {
                         fputcsv($out, $mapper($row));
                     }
@@ -262,7 +264,11 @@ class Pph21ReportController extends Controller
             }, $base.'.csv', ['Content-Type' => 'text/csv']);
         }
 
-        $rows = $query->get()->map(fn (PayrollRunItem $item): array => $mapper($item))->all();
+        $rows = $query->get()
+            ->sortByDesc(fn (PayrollRunItem $item): float => (float) $item->pph21_total)
+            ->map(fn (PayrollRunItem $item): array => $mapper($item))
+            ->values()
+            ->all();
 
         if ($format === 'xlsx') {
             return Excel::download(new ReportExport($rows, $header, $title), $base.'.xlsx');
@@ -309,33 +315,43 @@ class Pph21ReportController extends Controller
             return [];
         }
 
-        $withheld = implode("','", self::WITHHELD_STATUSES);
+        // The figures are encrypted, so the totals are added up in PHP over
+        // just the four columns they need.
+        return PayrollRunItem::query()
+            ->forTenant($tenantId)
+            ->whereHas('run', fn (Builder $run) => $run
+                ->whereNull('superseded_at')
+                ->whereIn('payroll_period_id', $periodIds))
+            ->with('run:id,payroll_period_id,status')
+            ->get(['id', 'payroll_run_id', 'employee_id', 'gross_salary', 'taxable_gross', 'pph21_total'])
+            ->groupBy(fn (PayrollRunItem $item): int => (int) $item->run?->payroll_period_id)
+            ->map(function (Collection $items): array {
+                $gross = BigDecimal::zero();
+                $tax = BigDecimal::zero();
+                $withheld = BigDecimal::zero();
 
-        return DB::table('payroll_run_items as items')
-            ->join('payroll_runs as runs', 'runs.id', '=', 'items.payroll_run_id')
-            ->where('items.tenant_id', $tenantId)
-            ->whereNull('runs.superseded_at')
-            ->whereIn('runs.payroll_period_id', $periodIds)
-            ->groupBy('runs.payroll_period_id')
-            ->select([
-                'runs.payroll_period_id as period_id',
-                DB::raw('COUNT(DISTINCT items.employee_id) as employees'),
-                // taxable_gross is the base the TER was charged on; runs closed
-                // before that column existed have it backfilled from the payslip
-                // gross, but a zero there still means "never computed".
-                DB::raw('SUM(CASE WHEN items.taxable_gross > 0 THEN items.taxable_gross ELSE items.gross_salary END) as gross'),
-                DB::raw('SUM(items.pph21_total) as tax'),
-                DB::raw("SUM(CASE WHEN runs.status IN ('{$withheld}') THEN items.pph21_total ELSE 0 END) as withheld"),
-            ])
-            ->get()
-            ->mapWithKeys(fn (object $row): array => [
-                (int) $row->period_id => [
-                    'employees' => (int) $row->employees,
-                    'gross' => (float) $row->gross,
-                    'tax' => (float) $row->tax,
-                    'withheld' => (float) $row->withheld,
-                ],
-            ])
+                foreach ($items as $item) {
+                    // taxable_gross is the base the TER was charged on; runs
+                    // closed before that column existed have it backfilled from
+                    // the payslip gross, but a zero there still means "never
+                    // computed".
+                    $base = (float) $item->taxable_gross > 0 ? $item->taxable_gross : $item->gross_salary;
+
+                    $gross = $gross->plus((string) $base);
+                    $tax = $tax->plus((string) $item->pph21_total);
+
+                    if (in_array($item->run?->status, self::WITHHELD_STATUSES, true)) {
+                        $withheld = $withheld->plus((string) $item->pph21_total);
+                    }
+                }
+
+                return [
+                    'employees' => $items->pluck('employee_id')->unique()->count(),
+                    'gross' => $gross->toFloat(),
+                    'tax' => $tax->toFloat(),
+                    'withheld' => $withheld->toFloat(),
+                ];
+            })
             ->all();
     }
 
@@ -581,9 +597,9 @@ class Pph21ReportController extends Controller
                 fn (Builder $sub) => $sub->where('full_name', 'like', "%{$search}%")
                     ->orWhere('employee_number', 'like', "%{$search}%"),
             ))
-            ->when($scheme !== '', fn (Builder $query) => $query->where('calculation_snapshot->tax->method', $scheme))
-            ->orderByDesc('pph21_total')
-            ->paginate($perPage)
+            ->when($scheme !== '', fn (Builder $query) => $query->where('tax_method', $scheme))
+            // pph21_total is encrypted: the ordering runs in PHP.
+            ->paginateByFigure('pph21_total', $perPage)
             ->withQueryString();
 
         $profiles = $this->profilesFor($tenantId);
@@ -628,9 +644,9 @@ class Pph21ReportController extends Controller
      * Payroll items of a period's live runs — superseded re-runs excluded, so a
      * recomputed month is never counted twice.
      *
-     * @return Builder<PayrollRunItem>
+     * @return EncryptedFigureBuilder<PayrollRunItem>
      */
-    private function itemQuery(int $tenantId, PayrollPeriod $period): Builder
+    private function itemQuery(int $tenantId, PayrollPeriod $period): EncryptedFigureBuilder
     {
         return PayrollRunItem::query()
             ->forTenant($tenantId)

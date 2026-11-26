@@ -7,6 +7,7 @@ import WebsiteSettingController from '@/actions/App/Http/Controllers/Avana/Websi
 import { GlobalSearch } from '@/components/avana-ui/global-search';
 import { NotificationSheet } from '@/components/avana-ui/notification-sheet';
 import type { NotificationItem } from '@/components/avana-ui/notification-sheet';
+import { PayrollPinGate } from '@/components/avana-ui/payroll-pin-gate';
 import { WaIcon } from '@/components/avana-ui/wa-icon';
 import { SearchableSelect } from '@/components/searchable-select';
 import {
@@ -1190,6 +1191,8 @@ export default function AvanaLayout({ children }: PropsWithChildren) {
                 items={notif.items}
                 unread={notif.unread}
             />
+
+            <PayrollPinGate />
         </div>
     );
 }

@@ -2,7 +2,10 @@
 
 namespace App\Models;
 
+use App\Casts\EncryptedDecimal;
+use App\Casts\EncryptedJson;
 use App\Concerns\Auditable;
+use App\Concerns\HasEncryptedFigures;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,7 +13,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 final class PayrollRun extends Model
 {
-    use Auditable;
+    use Auditable, HasEncryptedFigures;
 
     /** Figures are still being computed; a re-run replaces all of them. */
     public const STATUS_CALCULATED = 'calculated';
@@ -32,13 +35,13 @@ final class PayrollRun extends Model
     protected function casts(): array
     {
         return [
-            'total_gross' => 'decimal:2',
-            'total_deduction' => 'decimal:2',
-            'total_tax' => 'decimal:2',
-            'total_net' => 'decimal:2',
+            'total_gross' => EncryptedDecimal::class,
+            'total_deduction' => EncryptedDecimal::class,
+            'total_tax' => EncryptedDecimal::class,
+            'total_net' => EncryptedDecimal::class,
             'employee_count' => 'integer',
             'approved_at' => 'datetime',
-            'reconciliation' => 'array',
+            'reconciliation' => EncryptedJson::class,
             'revision' => 'integer',
             'superseded_at' => 'datetime',
             'computed_at' => 'datetime',

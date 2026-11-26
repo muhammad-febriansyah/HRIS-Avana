@@ -2,10 +2,10 @@
 
 namespace App\Console\Commands;
 
+use App\Models\EmployeeSalaryComponent;
 use App\Models\PayrollComponent;
 use App\Models\SalaryMasterComponent;
 use Illuminate\Console\Command;
-use Illuminate\Support\Facades\DB;
 
 /**
  * Rupiah nominals left on Master Komponen from before Master Gaji became the
@@ -46,22 +46,22 @@ class AuditComponentNominals extends Command
         $safe = [];
 
         foreach ($components as $component) {
-            $including = SalaryMasterComponent::query()
+            // amount is encrypted, so the "has a nominal" tests run in PHP.
+            $templates = SalaryMasterComponent::query()
                 ->where('payroll_component_id', $component->id)
                 ->where('included', true)
-                ->count();
+                ->get(['id', 'amount']);
 
-            $withNominal = SalaryMasterComponent::query()
-                ->where('payroll_component_id', $component->id)
-                ->where('included', true)
-                ->where('amount', '>', 0)
-                ->count();
+            $including = $templates->count();
+            $withNominal = $templates->filter(fn (SalaryMasterComponent $row): bool => (float) $row->amount > 0)->count();
 
-            $onEmployees = DB::table('employee_salary_components')
+            $onEmployees = EmployeeSalaryComponent::query()
                 ->where('payroll_component_id', $component->id)
-                ->where('amount', '>', 0)
-                ->distinct()
-                ->count('employee_id');
+                ->get(['id', 'employee_id', 'amount'])
+                ->filter(fn (EmployeeSalaryComponent $row): bool => (float) $row->amount > 0)
+                ->pluck('employee_id')
+                ->unique()
+                ->count();
 
             // Covered when every template that uses it carries its own figure.
             // A component no template uses is not covered: clearing it would

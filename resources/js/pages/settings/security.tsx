@@ -1,10 +1,16 @@
 import { Head, Link, router } from '@inertiajs/react';
 import { useState } from 'react';
+import { DataTable } from '@/components/avana-ui/data-table';
+import type { DataTableMeta } from '@/components/avana-ui/data-table';
+import {
+    CompanyPayrollPinPanel,
+    OwnPayrollPinPanel,
+} from '@/components/avana-ui/payroll-pin-settings';
+import type { PayrollPinPanels } from '@/components/avana-ui/payroll-pin-settings';
 import type { Props as ManagePasskeysProps } from '@/components/manage-passkeys';
 import ManagePasskeys from '@/components/manage-passkeys';
 import type { Props as ManageTwoFactorProps } from '@/components/manage-two-factor';
 import ManageTwoFactor from '@/components/manage-two-factor';
-import { DataTable, type DataTableMeta } from '@/components/avana-ui/data-table';
 import { AIcon, btnOut, C, hexA } from '@/lib/avana';
 import { EmptyState, PageShell, Panel } from '@/pages/avana/saya/components';
 import { edit } from '@/routes/profile';
@@ -57,6 +63,7 @@ type Props = {
     sessions: Session[];
     devices: Device[];
     loginHistory: PaginatedLoginHistory;
+    payrollPinSettings?: PayrollPinPanels;
 } & ManagePasskeysProps &
     ManageTwoFactorProps;
 
@@ -161,8 +168,8 @@ export default function Security(props: Props) {
                     Keamanan Akun
                 </h1>
                 <div style={{ fontSize: 14, color: C.muted, marginTop: 4 }}>
-                    Verifikasi dua langkah, perangkat, dan riwayat login akun
-                    ini
+                    Verifikasi dua langkah, PIN Payroll, perangkat, dan riwayat
+                    login akun ini
                 </div>
             </div>
 
@@ -195,6 +202,16 @@ export default function Security(props: Props) {
                             passkeys={props.passkeys}
                         />
                     </Panel>
+                )}
+
+                {props.payrollPinSettings?.own && (
+                    <OwnPayrollPinPanel own={props.payrollPinSettings.own} />
+                )}
+
+                {props.payrollPinSettings?.company && (
+                    <CompanyPayrollPinPanel
+                        company={props.payrollPinSettings.company}
+                    />
                 )}
 
                 <Panel
@@ -262,7 +279,8 @@ export default function Security(props: Props) {
                                             )}
                                         </div>
                                         <Meta>
-                                            {session.ip_address ?? 'IP tidak diketahui'}{' '}
+                                            {session.ip_address ??
+                                                'IP tidak diketahui'}{' '}
                                             · aktif {session.last_active_diff}
                                         </Meta>
                                     </div>
@@ -270,7 +288,9 @@ export default function Security(props: Props) {
                                     {!session.is_current && (
                                         <button
                                             type="button"
-                                            onClick={() => revokeSession(session)}
+                                            onClick={() =>
+                                                revokeSession(session)
+                                            }
                                             disabled={
                                                 busy === `session-${session.id}`
                                             }
@@ -347,7 +367,8 @@ export default function Security(props: Props) {
                                             {device.login_count}× login ·
                                             terakhir{' '}
                                             {device.last_seen_diff ?? '-'} ·{' '}
-                                            {device.ip_address ?? 'IP tidak diketahui'}
+                                            {device.ip_address ??
+                                                'IP tidak diketahui'}
                                         </Meta>
                                     </div>
 
@@ -389,7 +410,12 @@ export default function Security(props: Props) {
                                         tone: C.muted,
                                     };
 
-                                    return <Tag text={meta.text} tone={meta.tone} />;
+                                    return (
+                                        <Tag
+                                            text={meta.text}
+                                            tone={meta.tone}
+                                        />
+                                    );
                                 },
                             },
                             {
@@ -406,7 +432,8 @@ export default function Security(props: Props) {
                                 key: 'ip_address',
                                 header: 'IP Address',
                                 sortable: false,
-                                render: (row) => row.ip_address ?? 'Tidak diketahui',
+                                render: (row) =>
+                                    row.ip_address ?? 'Tidak diketahui',
                             },
                         ]}
                         rows={props.loginHistory.data}

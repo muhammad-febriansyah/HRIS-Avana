@@ -38,7 +38,7 @@ use PHPOpenSourceSaver\JWTAuth\Contracts\JWTSubject;
  * @property Carbon|null $updated_at
  */
 #[Fillable(['name', 'email', 'password', 'tenant_id', 'phone', 'status'])]
-#[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token'])]
+#[Hidden(['password', 'two_factor_secret', 'two_factor_recovery_codes', 'remember_token', 'payroll_pin'])]
 class User extends Authenticatable implements JWTSubject, PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
@@ -74,6 +74,12 @@ class User extends Authenticatable implements JWTSubject, PasskeyUser
             // wallet only ever moves through AiTokenService, so no request can
             // set it by naming the field.
             'ai_token_balance' => 'integer',
+            // Like the password: hashed on write, never readable back. Set
+            // only through PayrollPin, never by naming it in a request.
+            'payroll_pin' => 'hashed',
+            'payroll_pin_set_at' => 'datetime',
+            'payroll_pin_failed_attempts' => 'integer',
+            'payroll_pin_locked_until' => 'datetime',
         ];
     }
 

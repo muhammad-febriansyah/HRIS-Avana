@@ -94,6 +94,7 @@ use App\Http\Controllers\Avana\PayrollController;
 use App\Http\Controllers\Avana\PayrollCorrectionController;
 use App\Http\Controllers\Avana\PayrollImportController;
 use App\Http\Controllers\Avana\PayrollKomponenController;
+use App\Http\Controllers\Avana\PayrollPinController;
 use App\Http\Controllers\Avana\PayrollUmrController;
 use App\Http\Controllers\Avana\PerformanceController;
 use App\Http\Controllers\Avana\PerformanceKpiItemController;
@@ -133,6 +134,7 @@ use App\Http\Controllers\Avana\ViewTenantController;
 use App\Http\Controllers\Avana\WebsiteSettingController;
 use App\Http\Controllers\Avana\WfhController;
 use App\Http\Middleware\EnsureAvanaAccess;
+use App\Http\Middleware\EnsurePayrollUnlocked;
 use App\Http\Middleware\LogPageActivity;
 use Illuminate\Support\Facades\Route;
 
@@ -140,8 +142,19 @@ use Illuminate\Support\Facades\Route;
  * AvanaHR (authenticated). Tenant scoping is enforced inside the controllers
  * via <Model>::forTenant($request->user()->tenant_id).
  */
-Route::middleware(['auth', 'verified', EnsureAvanaAccess::class, LogPageActivity::class])->prefix('avana')->name('avana.')->group(function () {
+Route::middleware(['auth', 'verified', EnsureAvanaAccess::class, EnsurePayrollUnlocked::class, LogPageActivity::class])->prefix('avana')->name('avana.')->group(function () {
     Route::post('view-tenant', [ViewTenantController::class, 'store'])->name('view-tenant');
+
+    // Payroll PIN popup. Outside /avana/payroll on purpose: these are the
+    // calls that open the lock, so the lock cannot sit in front of them.
+    Route::middleware('throttle:20,1')->prefix('payroll-pin')->name('payroll-pin.')->group(function (): void {
+        Route::post('unlock', [PayrollPinController::class, 'unlock'])->name('unlock');
+        Route::post('setup', [PayrollPinController::class, 'setup'])->name('setup');
+        Route::put('/', [PayrollPinController::class, 'update'])->name('update');
+        Route::post('forgot', [PayrollPinController::class, 'forgot'])->name('forgot');
+        Route::post('reset', [PayrollPinController::class, 'reset'])->name('reset');
+        Route::post('lock', [PayrollPinController::class, 'lock'])->name('lock');
+    });
     Route::post('switch-company', [CompanySwitcherController::class, 'store'])->name('switch-company');
     Route::post('notifications/read-all', [NotificationController::class, 'markAllRead'])->name('notifications.read-all');
     Route::post('notifications/{notification}/read', [NotificationController::class, 'markRead'])->name('notifications.read');

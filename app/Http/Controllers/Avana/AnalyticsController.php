@@ -243,9 +243,11 @@ class AnalyticsController extends Controller
             ->where(function ($query) use ($today): void {
                 $query->whereNull('effective_end_date')->orWhere('effective_end_date', '>=', $today);
             })
-            ->selectRaw('employee_id, SUM(amount) as total')
+            // amount is encrypted: totalled per employee in PHP.
+            ->get(['id', 'employee_id', 'amount'])
             ->groupBy('employee_id')
-            ->pluck('total');
+            ->map(fn ($rows): float => (float) $rows->sum(fn (EmployeeSalaryComponent $row): float => (float) $row->amount))
+            ->values();
 
         $buckets = [
             '< 5 Jt' => 0,

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Casts\EncryptedDecimal;
+use App\Concerns\HasEncryptedFigures;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -9,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 final class EmployeeSalaryComponent extends Model
 {
+    use HasEncryptedFigures;
+
     protected $fillable = [
         'tenant_id',
         'employee_id',
@@ -38,9 +42,9 @@ final class EmployeeSalaryComponent extends Model
     protected function casts(): array
     {
         return [
-            'amount' => 'decimal:2',
+            'amount' => EncryptedDecimal::class,
             'is_bpjs_exempt' => 'boolean',
-            'previous_amount' => 'decimal:2',
+            'previous_amount' => EncryptedDecimal::class.':nullable',
             'effective_start_date' => 'date',
             'effective_end_date' => 'date',
             'approved_at' => 'datetime',
