@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Concerns\ResolvesApiEmployee;
 use App\Http\Controllers\Controller;
 use App\Models\AttendancePolicy;
+use App\Models\BiometricCredential;
 use App\Models\User;
 use App\Models\UserDevice;
 use App\Services\LoginSecurity;
@@ -125,6 +126,84 @@ class AuthController extends Controller
             'expires_in' => auth('api')->factory()->getTTL() * 60,
             'user' => $this->userPayload($user),
         ]);
+    }
+
+    /**
+     * Sign in with a phone enrolled for fingerprint login.
+     *
+     * The fingerprint itself is checked by the phone; what reaches the server
+     * is the secret the phone released after it passed. The credential is
+     * only as good as the session it was enrolled from: a password change or
+     * "keluar dari semua perangkat" bumps the account's token version and
+     * retires it, as do a deactivated account and revoked mobile access.
+     *
+     * A second factor is not asked again. Enrolling needed a full sign-in, and
+     * the credential is itself two factors: the phone that holds the secret
+     * and the fingerprint that unlocks it.
+     */
+    public function biometric(Request $request): JsonResponse
+    {
+        $data = $request->validate([
+            'credential_id' => ['required', 'integer'],
+            'secret' => ['required', 'string', 'max:255'],
+            'device_id' => ['required', 'string', 'max:255'],
+            'device_name' => ['nullable', 'string', 'max:255'],
+            'platform' => ['nullable', 'string', 'max:50'],
+            'model' => ['nullable', 'string', 'max:255'],
+            'os_version' => ['nullable', 'string', 'max:100'],
+            'app_version' => ['nullable', 'string', 'max:50'],
+        ]);
+
+        $credential = BiometricCredential::query()->find((int) $data['credential_id']);
+
+        if ($credential === null
+            || $credential->device_id !== $data['device_id']
+            || ! $credential->matches($data['secret'])) {
+            return $this->biometricRevoked();
+        }
+
+        $user = $credential->user;
+
+        if ($user === null || $credential->token_version !== (int) $user->token_version) {
+            $credential->delete();
+
+            return $this->biometricRevoked();
+        }
+
+        if (($user->status !== null && $user->status !== 'active')
+            || ! $user->canAccessMobile()
+            || $user->tenant === null
+            || $user->tenant->company()->doesntExist()) {
+            return response()->json([
+                'message' => 'Akun ini tidak dapat masuk ke aplikasi. Hubungi admin HR.',
+            ], 403);
+        }
+
+        if (($deviceRejection = $this->bindDevice($user, $data)) !== null) {
+            return $deviceRejection;
+        }
+
+        $credential->update(['last_used_at' => now()]);
+        $this->recordMobileLogin($user, $data);
+
+        return response()->json([
+            'access_token' => JWTAuth::fromUser($user),
+            'token_type' => 'Bearer',
+            'expires_in' => config('jwt.ttl') * 60,
+            'user' => $this->userPayload($user),
+        ]);
+    }
+
+    /**
+     * One answer for every credential that no longer opens anything, so the
+     * app drops its copy and asks for the password.
+     */
+    private function biometricRevoked(): JsonResponse
+    {
+        return response()->json([
+            'message' => 'Login sidik jari tidak berlaku lagi. Silakan masuk dengan kata sandi.',
+            'biometric_revoked' => true,
+        ], 401);
     }
 
     /**

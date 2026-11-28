@@ -8,6 +8,7 @@ use App\Http\Controllers\Api\AppConfigController;
 use App\Http\Controllers\Api\AttendanceController;
 use App\Http\Controllers\Api\AttendanceCorrectionController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\BiometricController;
 use App\Http\Controllers\Api\CashAdvanceController;
 use App\Http\Controllers\Api\DashboardController;
 use App\Http\Controllers\Api\DirectoryController;
@@ -66,6 +67,10 @@ Route::prefix('v1')->group(function (): void {
         // no token yet — earning one is the point of the route.
         Route::post('two-factor', [AuthController::class, 'twoFactor'])->middleware('throttle:10,1');
 
+        // Fingerprint sign-in: the phone's enrolled secret stands in for the
+        // password, so it is throttled like one.
+        Route::post('biometric', [AuthController::class, 'biometric'])->middleware('throttle:10,1');
+
         // Deliberately outside `auth:api`: the guard rejects an expired token
         // before the controller runs, which would make this route unreachable
         // at exactly the moment it is needed. It authenticates the bearer
@@ -81,6 +86,9 @@ Route::prefix('v1')->group(function (): void {
     Route::middleware(['auth:api', 'token.fresh'])->group(function (): void {
         // Employee self-service
         Route::prefix('me')->group(function (): void {
+            Route::post('biometric', [BiometricController::class, 'store']);
+            Route::delete('biometric', [BiometricController::class, 'destroy']);
+
             Route::get('profile', [ProfileController::class, 'show']);
             Route::put('profile', [ProfileController::class, 'update']);
             Route::post('profile/photo', [ProfileController::class, 'updatePhoto']);
