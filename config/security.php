@@ -68,6 +68,8 @@ return [
          *
          *  - fonts.googleapis.com / fonts.gstatic.com — the Poppins webfont
          *  - Google Maps hosts — map tiles, scripts, and Directions API
+ *  - *.tile.openstreetmap.org — Leaflet map tiles (default map engine)
+ *  - routing.openstreetmap.de — walking-route API on Leaflet tracking maps
          *  - ik.imagekit.io — marketing page imagery
          */
         'directives' => [
@@ -96,6 +98,8 @@ return [
                 'https://www.google-analytics.com',
                 'https://region1.google-analytics.com',
                 'https://*.a.run.app',
+                'https://routing.openstreetmap.de',
+                'https://*.tile.openstreetmap.org',
             ],
             'img-src' => [
                 "'self'",
@@ -106,6 +110,7 @@ return [
                 'https://*.gstatic.com',
                 'https://www.googletagmanager.com',
                 'https://www.facebook.com',
+                'https://*.tile.openstreetmap.org',
                 'https://ik.imagekit.io',
             ],
             'media-src' => ["'self'", 'blob:', 'data:'],

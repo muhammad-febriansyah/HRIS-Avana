@@ -4,7 +4,8 @@ import {
     FullscreenButton,
     useFullscreenToggle,
 } from './fullscreen-control.client';
-import { RoadRoute, sampleWaypoints } from './road-route.client';
+import { RoadRoute } from './road-route.client';
+import { sampleWaypoints } from './sample-waypoints';
 import type { LiveTrackingEmployee } from './tracking-map';
 
 type MapOverlay = {
