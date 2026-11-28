@@ -108,12 +108,13 @@ final class ShiftSwapApproval
             Roster::assign($tenantId, (int) $swap->requester_id, $date, $targetShift);
             Roster::assign($tenantId, (int) $swap->target_id, $date, $requesterShift);
 
+            // current_approver_id stays: the manager's MSS history finds the
+            // swaps they decided through it.
             $swap->update([
                 'status' => ShiftSwap::STATUS_APPROVED,
                 'decided_by' => $actorUserId,
                 'decided_at' => Carbon::now(),
                 'rejection_reason' => null,
-                'current_approver_id' => null,
             ]);
         });
     }
@@ -126,7 +127,6 @@ final class ShiftSwapApproval
             'decided_by' => $actorUserId,
             'decided_at' => Carbon::now(),
             'rejection_reason' => $reason,
-            'current_approver_id' => null,
         ]);
     }
 }

@@ -133,6 +133,12 @@ it('routes an accepted swap to the requester manager and swaps the roster on app
     expect((int) Roster::scheduleFor($tenantId, $this->requester->id, $this->date)->shift_id)->toBe($this->malam->id);
     expect((int) Roster::scheduleFor($tenantId, $this->partner->id, $this->date)->shift_id)->toBe($this->pagi->id);
 
+    // The decision stays in the manager's MSS history.
+    ($this->as)($this->managerToken)
+        ->getJson('/api/v1/mss/history')
+        ->assertOk()
+        ->assertJsonFragment(['id' => "tukar_shift-{$swap->id}", 'status' => 'approved']);
+
     // The requester hears the outcome.
     expect(Notification::where('user_id', $this->requester->user_id)->where('title', 'Tukar Shift disetujui')->exists())->toBeTrue();
 });
