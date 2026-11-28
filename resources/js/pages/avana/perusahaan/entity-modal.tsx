@@ -11,13 +11,23 @@ import {
     withError,
 } from './components';
 import { buildInitialForm } from './types';
-import type { EntityRecord, SetupOptions, TabDef } from './types';
+import type {
+    EntityRecord,
+    NetworkInfo,
+    OfficeWifi,
+    SetupOptions,
+    TabDef,
+} from './types';
+import { WifiSection } from './wifi-section';
 
 interface EntityModalProps {
     tab: TabDef;
     options: SetupOptions;
     record: EntityRecord | null;
     onClose: () => void;
+    /** Live WiFi list of the work location being edited (from page props). */
+    wifis?: OfficeWifi[];
+    network?: NetworkInfo;
 }
 
 /** Carbon day numbers, Sunday first, as the roster reads them. */
@@ -95,6 +105,8 @@ export function EntityModal({
     options,
     record,
     onClose,
+    wifis = [],
+    network,
 }: EntityModalProps) {
     const form = useForm<Record<string, string>>(buildInitialForm(tab, record));
 
@@ -335,6 +347,17 @@ export function EntityModal({
                             );
                         })}
                     </div>
+
+                    {tab.key === 'work-locations' && network && (
+                        <div style={{ marginTop: 20 }}>
+                            <label style={fieldLabelStyle}>WiFi Kantor</label>
+                            <WifiSection
+                                workLocationId={record?.id ?? null}
+                                wifis={wifis}
+                                network={network}
+                            />
+                        </div>
+                    )}
 
                     <div style={{ display: 'flex', gap: 10, marginTop: 22 }}>
                         <button

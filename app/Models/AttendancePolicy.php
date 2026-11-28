@@ -29,6 +29,30 @@ final class AttendancePolicy extends Model
      */
     public const SCOPES = [self::SCOPE_ASSIGNED, self::SCOPE_ANY_BRANCH, self::SCOPE_ANYWHERE];
 
+    /** Only the GPS radius proves presence (the original behaviour). */
+    public const LOCATION_MODE_RADIUS = 'radius';
+
+    /** Only a connection to a registered office WiFi proves presence. */
+    public const LOCATION_MODE_WIFI = 'wifi';
+
+    /** Either inside the radius or on office WiFi is enough. */
+    public const LOCATION_MODE_RADIUS_OR_WIFI = 'radius_or_wifi';
+
+    /** Inside the radius and on that location's office WiFi. */
+    public const LOCATION_MODE_RADIUS_AND_WIFI = 'radius_and_wifi';
+
+    /**
+     * Every selectable location mode.
+     *
+     * @var array<int, string>
+     */
+    public const LOCATION_MODES = [
+        self::LOCATION_MODE_RADIUS,
+        self::LOCATION_MODE_WIFI,
+        self::LOCATION_MODE_RADIUS_OR_WIFI,
+        self::LOCATION_MODE_RADIUS_AND_WIFI,
+    ];
+
     /** 1:1 identity match of the captured face against the enrolled template. */
     public const FACE_MODE_RECOGNITION = 'recognition';
 
@@ -70,6 +94,7 @@ final class AttendancePolicy extends Model
             ['tenant_id' => $tenantId],
             [
                 'attendance_scope' => self::SCOPE_ASSIGNED,
+                'location_mode' => self::LOCATION_MODE_RADIUS,
                 'device_binding_enabled' => true,
                 'require_face_enrollment' => false,
                 'face_mode' => self::FACE_MODE_RECOGNITION,
@@ -105,6 +130,14 @@ final class AttendancePolicy extends Model
             fn (string $scope): array => ['value' => $scope, 'label' => self::scopeLabel($scope)],
             self::SCOPES,
         );
+    }
+
+    /** The configured location mode, falling back to radius-only. */
+    public function locationMode(): string
+    {
+        return in_array($this->location_mode, self::LOCATION_MODES, true)
+            ? $this->location_mode
+            : self::LOCATION_MODE_RADIUS;
     }
 
     public function blocksFace(): bool

@@ -133,6 +133,7 @@ use App\Http\Controllers\Avana\UserController;
 use App\Http\Controllers\Avana\ViewTenantController;
 use App\Http\Controllers\Avana\WebsiteSettingController;
 use App\Http\Controllers\Avana\WfhController;
+use App\Http\Controllers\Avana\WorkLocationWifiController;
 use App\Http\Middleware\EnsureAvanaAccess;
 use App\Http\Middleware\EnsurePayrollUnlocked;
 use App\Http\Middleware\LogPageActivity;
@@ -421,6 +422,9 @@ Route::middleware(['auth', 'verified', EnsureAvanaAccess::class, EnsurePayrollUn
 
     Route::get('perusahaan', [CompanySetupController::class, 'index'])->name('perusahaan');
     Route::put('perusahaan/profile', [CompanySetupController::class, 'updateProfile'])->name('perusahaan.profile');
+    Route::post('perusahaan/work-locations/{workLocation}/wifis', [WorkLocationWifiController::class, 'store'])->whereNumber('workLocation')->name('perusahaan.wifis.store');
+    Route::put('perusahaan/work-locations/{workLocation}/wifis/{wifi}', [WorkLocationWifiController::class, 'update'])->whereNumber(['workLocation', 'wifi'])->name('perusahaan.wifis.update');
+    Route::delete('perusahaan/work-locations/{workLocation}/wifis/{wifi}', [WorkLocationWifiController::class, 'destroy'])->whereNumber(['workLocation', 'wifi'])->name('perusahaan.wifis.destroy');
     Route::post('perusahaan/{entity}', [CompanySetupController::class, 'store'])->name('perusahaan.store');
     Route::put('perusahaan/{entity}/{record}', [CompanySetupController::class, 'update'])->name('perusahaan.update');
     Route::delete('perusahaan/{entity}/{record}', [CompanySetupController::class, 'destroy'])->name('perusahaan.destroy');

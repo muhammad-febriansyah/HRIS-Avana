@@ -2,15 +2,17 @@
 
 namespace App\Http\Controllers\Avana;
 
+use App\Concerns\AuthorizesCompanySetup;
 use App\Http\Controllers\Controller;
+use App\Models\Attendance;
 use App\Models\Branch;
 use App\Models\Company;
 use App\Models\Department;
 use App\Models\JobLevel;
 use App\Models\Position;
 use App\Models\Shift;
-use App\Models\User;
 use App\Models\WorkLocation;
+use App\Models\WorkLocationWifi;
 use App\Support\TenantQuota;
 use App\Support\TenantTime;
 use Illuminate\Database\Eloquent\Model;
@@ -30,12 +32,10 @@ use Inertia\Response;
  */
 class CompanySetupController extends Controller
 {
-    /**
-     * Roles that may always manage the company setup master data.
-     *
-     * @var array<int, string>
-     */
-    private const MANAGER_ROLES = ['super_admin', 'admin_tenant_hr'];
+    use AuthorizesCompanySetup;
+
+    /** How far back clock-ins are read for office IP suggestions. */
+    private const IP_SUGGESTION_DAYS = 30;
 
     /**
      * Whitelist mapping each entity slug to its model and mass-assignable
@@ -118,7 +118,7 @@ class CompanySetupController extends Controller
                 ->orderBy('name')
                 ->get(['id', 'code', 'name', 'level_order', 'status']),
             'workLocations' => WorkLocation::forTenant($tenantId)
-                ->with('branch:id,name')
+                ->with(['branch:id,name', 'wifis' => fn ($query) => $query->orderBy('ssid')])
                 ->orderBy('name')
                 ->get(['id', 'branch_id', 'code', 'name', 'latitude', 'longitude', 'radius_meter', 'address', 'status'])
                 ->map(fn (WorkLocation $location): array => [
@@ -132,7 +132,23 @@ class CompanySetupController extends Controller
                     'radius_meter' => $location->radius_meter,
                     'address' => $location->address,
                     'status' => $location->status,
+                    'wifis' => $location->wifis
+                        ->map(fn (WorkLocationWifi $wifi): array => [
+                            'id' => $wifi->id,
+                            'ssid' => $wifi->ssid,
+                            'bssid' => $wifi->bssid,
+                            'public_ip' => $wifi->public_ip,
+                            'status' => $wifi->status,
+                        ])
+                        ->values()
+                        ->all(),
                 ]),
+            'network' => [
+                // The address this admin is browsing from, offered as the
+                // office IP when they open the form while on the office WiFi.
+                'current_ip' => $request->ip(),
+                'ip_suggestions' => $this->officeIpSuggestions($tenantId),
+            ],
             'shifts' => Shift::forTenant($tenantId)
                 ->orderBy('name')
                 ->get(['id', 'code', 'name', 'start_time', 'end_time', 'late_tolerance_minutes', 'work_days', 'status']),
@@ -145,6 +161,46 @@ class CompanySetupController extends Controller
                     ->get(['id', 'name']),
             ],
         ]);
+    }
+
+    /**
+     * Public IPs employees most often clocked in from while standing inside a
+     * work location's radius over the last 30 days, per location. A shared
+     * office connection shows up as one IP used by many people; a phone on
+     * mobile data rarely repeats. Already registered IPs are left out.
+     *
+     * @return array<int, array<int, array{ip: string, punches: int, employees: int}>>
+     */
+    private function officeIpSuggestions(int $tenantId): array
+    {
+        $registered = WorkLocationWifi::forTenant($tenantId)
+            ->whereNotNull('public_ip')
+            ->get(['work_location_id', 'public_ip'])
+            ->groupBy('work_location_id')
+            ->map(fn ($wifis) => $wifis->pluck('public_ip')->all());
+
+        return Attendance::query()
+            ->where('tenant_id', $tenantId)
+            ->whereNotNull('work_location_id')
+            ->whereNotNull('clock_in_ip')
+            ->whereIn('location_verified_by', ['radius', 'radius_wifi'])
+            ->where('clock_in_at', '>=', now()->subDays(self::IP_SUGGESTION_DAYS))
+            ->selectRaw('work_location_id, clock_in_ip, count(*) as punches, count(distinct employee_id) as employees')
+            ->groupBy('work_location_id', 'clock_in_ip')
+            ->orderByDesc('punches')
+            ->get()
+            ->reject(fn (Attendance $row): bool => in_array(
+                $row->clock_in_ip,
+                $registered->get($row->work_location_id, []),
+                true,
+            ))
+            ->groupBy('work_location_id')
+            ->map(fn ($rows) => $rows->take(5)->map(fn (Attendance $row): array => [
+                'ip' => $row->clock_in_ip,
+                'punches' => (int) $row->getAttribute('punches'),
+                'employees' => (int) $row->getAttribute('employees'),
+            ])->values()->all())
+            ->all();
     }
 
     /**
@@ -412,25 +468,5 @@ class CompanySetupController extends Controller
             'end_time.date_format' => 'Jam keluar tidak valid.',
             'late_tolerance_minutes.integer' => 'Toleransi keterlambatan harus berupa angka.',
         ];
-    }
-
-    /**
-     * Abort with 403 unless the user is privileged or holds branch.manage.
-     */
-    private function ensureCanManageCompany(Request $request): void
-    {
-        /** @var User $user */
-        $user = $request->user();
-        $user->loadMissing('roles.permissions');
-
-        $isPrivileged = $user->roles->whereIn('code', self::MANAGER_ROLES)->isNotEmpty();
-
-        $hasManagePermission = $user->roles
-            ->pluck('permissions')
-            ->flatten()
-            ->pluck('code')
-            ->contains('branch.manage');
-
-        abort_unless($isPrivileged || $hasManagePermission, 403);
     }
 }

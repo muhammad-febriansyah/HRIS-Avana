@@ -7,7 +7,12 @@ import { EntityModal } from './entity-modal';
 import { EntityTable } from './entity-table';
 import { ProfileForm } from './profile-form';
 import { TABS } from './types';
-import type { EntityRecord, FlashProps, PerusahaanProps } from './types';
+import type {
+    EntityRecord,
+    FlashProps,
+    OfficeWifi,
+    PerusahaanProps,
+} from './types';
 
 export default function Perusahaan(props: PerusahaanProps) {
     const { flash } = usePage<FlashProps>().props;
@@ -183,6 +188,14 @@ export default function Perusahaan(props: PerusahaanProps) {
                     options={options}
                     record={editing}
                     onClose={closeModal}
+                    // Read from live props, not the snapshot taken when the
+                    // modal opened, so added/removed WiFi shows up at once.
+                    wifis={
+                        (props.workLocations.find(
+                            (location) => location.id === editing?.id,
+                        )?.wifis as OfficeWifi[] | undefined) ?? []
+                    }
+                    network={props.network}
                 />
             )}
 

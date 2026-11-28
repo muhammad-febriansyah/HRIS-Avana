@@ -778,6 +778,15 @@ class AttendanceController extends Controller
             'late_minutes' => (int) $attendance->late_minutes,
             'work_minutes' => (int) $attendance->work_minutes,
             'distance_meter' => $distance,
+            // How presence was proven at clock-in (radius / wifi / radius_wifi)
+            // and the network it came from, for HR to audit a WiFi punch.
+            'verification' => [
+                'verified_by' => $attendance->location_verified_by,
+                'clock_in_ip' => $attendance->clock_in_ip,
+                'clock_out_ip' => $attendance->clock_out_ip,
+                'wifi_ssid' => $attendance->clock_in_wifi_ssid,
+                'wifi_bssid' => $attendance->clock_in_wifi_bssid,
+            ],
             'employee' => $employee === null ? null : [
                 'id' => $employee->id,
                 'name' => $employee->full_name,
