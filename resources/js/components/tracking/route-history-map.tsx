@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { mapProvider } from '@/lib/map-provider';
 
 export interface RoutePoint {
     latitude: number;
@@ -10,7 +11,11 @@ export interface RoutePoint {
     recorded_at: string;
 }
 
-const RouteHistoryMapClient = lazy(() => import('./route-history-map.client'));
+const RouteHistoryMapClient = lazy(() =>
+    mapProvider === 'google'
+        ? import('./route-history-map.client')
+        : import('./route-history-map.leaflet.client'),
+);
 
 export function RouteHistoryMap({
     points,

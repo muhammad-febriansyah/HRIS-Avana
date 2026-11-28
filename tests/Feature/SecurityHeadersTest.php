@@ -36,6 +36,8 @@ test('the map and font hosts the app actually uses are allowed', function () {
     expect($policy)->toContain('https://maps.googleapis.com')
         ->toContain('https://maps.gstatic.com')
         ->toContain('https://*.googleapis.com')
+        ->toContain('https://*.tile.openstreetmap.org')
+        ->toContain('https://routing.openstreetmap.de')
         ->toContain('https://fonts.googleapis.com');
 });
 

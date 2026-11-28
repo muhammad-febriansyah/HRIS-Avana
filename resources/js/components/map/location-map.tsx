@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { mapProvider } from '@/lib/map-provider';
 
 export interface MapPoint {
     lat: number;
@@ -24,15 +25,20 @@ export interface LocationMapProps {
     labels?: boolean;
 }
 
-// Google Maps touches browser globals, so the actual map lives in a separate
-// chunk that is only imported on the client, after mount. This keeps the
-// module tree server-render safe (Inertia SSR).
-const LocationMapClient = lazy(() => import('./location-map.client'));
+// Both map engines touch browser globals, so the actual map lives in a
+// separate chunk that is only imported on the client, after mount. This keeps
+// the module tree server-render safe (Inertia SSR). The engine follows
+// VITE_MAP_PROVIDER — see `lib/map-provider.ts`.
+const LocationMapClient = lazy(() =>
+    mapProvider === 'google'
+        ? import('./location-map.client')
+        : import('./location-map.leaflet.client'),
+);
 
 /**
  * Read-only map used to visualize attendance points against a work location's
  * geofence. Renders a placeholder on the server and until the client mounts,
- * then swaps in the Google Maps map.
+ * then swaps in the configured map engine.
  */
 export function LocationMap(props: LocationMapProps) {
     const height = props.height ?? 300;

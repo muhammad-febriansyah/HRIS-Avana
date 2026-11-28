@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import { mapProvider } from '@/lib/map-provider';
 
 export interface LiveTrackingEmployee {
     id: number;
@@ -21,7 +22,11 @@ export interface LiveTrackingEmployee {
     is_mocked: boolean;
     is_suspicious: boolean;
     recorded_at: string | null;
-    trail: { latitude: number; longitude: number; recorded_at: string | null }[];
+    trail: {
+        latitude: number;
+        longitude: number;
+        recorded_at: string | null;
+    }[];
 }
 
 interface TrackingMapProps {
@@ -31,7 +36,11 @@ interface TrackingMapProps {
     height?: number;
 }
 
-const TrackingMapClient = lazy(() => import('./tracking-map.client'));
+const TrackingMapClient = lazy(() =>
+    mapProvider === 'google'
+        ? import('./tracking-map.client')
+        : import('./tracking-map.leaflet.client'),
+);
 
 export function TrackingMap(props: TrackingMapProps) {
     const height = props.height ?? 620;

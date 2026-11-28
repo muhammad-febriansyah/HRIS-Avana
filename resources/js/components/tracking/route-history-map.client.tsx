@@ -4,8 +4,9 @@ import {
     FullscreenButton,
     useFullscreenToggle,
 } from './fullscreen-control.client';
-import { RoadRoute, sampleWaypoints } from './road-route.client';
+import { RoadRoute } from './road-route.client';
 import type { RoutePoint } from './route-history-map';
+import { sampleWaypoints } from './sample-waypoints';
 
 type MapOverlay = { setMap?: (map: google.maps.Map | null) => void };
 
