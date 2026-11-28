@@ -8,10 +8,10 @@ import {
     Circle,
     MapContainer,
     Marker,
-    TileLayer,
     useMap,
     useMapEvents,
 } from 'react-leaflet';
+import { BaseTileLayer } from './base-tile-layer.client';
 import type { LocationPickerProps } from './location-picker';
 
 // Vite bundles Leaflet's marker images under hashed URLs; wire them back so the
@@ -138,10 +138,7 @@ export function LocationPicker({
                     style={{ height: '100%', width: '100%' }}
                     scrollWheelZoom
                 >
-                    <TileLayer
-                        attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                        url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                    />
+                    <BaseTileLayer />
                     <ClickCapture onPick={emit} />
                     {hasPin && (
                         <>

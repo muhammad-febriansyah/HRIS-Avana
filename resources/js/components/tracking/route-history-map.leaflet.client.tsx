@@ -2,7 +2,8 @@ import 'leaflet/dist/leaflet.css';
 import 'leaflet-routing-machine/dist/leaflet-routing-machine.css';
 import L from 'leaflet';
 import { useEffect, useMemo, useRef } from 'react';
-import { MapContainer, Polyline, TileLayer, useMap } from 'react-leaflet';
+import { MapContainer, Polyline, useMap } from 'react-leaflet';
+import { BaseTileLayer } from '../map/base-tile-layer.client';
 import {
     FullscreenButton,
     useFullscreenToggle,
@@ -59,10 +60,7 @@ export default function RouteHistoryMapClient({
             >
                 <FitRoute points={points} />
                 <FullscreenSync isFullscreen={isFullscreen} />
-                <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
+                <BaseTileLayer />
                 {/* Raw GPS trail — actual recorded points, straight lines between them. */}
                 {route.length > 1 && (
                     <Polyline
