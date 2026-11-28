@@ -13,6 +13,7 @@ use App\Models\OvertimeRequest;
 use App\Models\PermissionRequest;
 use App\Models\WfhRequest;
 use App\Support\PrivateFile;
+use App\Support\TenantTime;
 use DateTimeInterface;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -86,7 +87,11 @@ class ActivityController extends Controller
         $faceMode = AttendancePolicy::where('tenant_id', $tenantId)->value('face_mode')
             ?? AttendancePolicy::FACE_MODE_RECOGNITION;
 
-        $attendances->each(function (Attendance $a) use ($items, $selfiePathByAttendance, $faceMode): void {
+        // Clock times are stored as the office's wall clock; sent with that
+        // office's offset so the phone does not shift them an hour in WITA.
+        $zone = TenantTime::zoneForBranch($tenantId, $employee->branch_id);
+
+        $attendances->each(function (Attendance $a) use ($items, $selfiePathByAttendance, $faceMode, $zone): void {
             $in = $a->clock_in_at?->format('H:i');
             $out = $a->clock_out_at?->format('H:i');
             $selfiePath = $selfiePathByAttendance->get($a->id);
@@ -98,7 +103,7 @@ class ActivityController extends Controller
                     ? 'Alpa — tidak ada absen masuk'
                     : 'Masuk '.($in ?? '--:--').' · Pulang '.($out ?? '--:--'),
                 $a->status,
-                $a->clock_in_at ?? $a->date,
+                TenantTime::storedInstant($a->clock_in_at, $zone) ?? $a->date,
                 detail: [
                     // DateTimeInterface, not Carbon: dates are CarbonImmutable
                     // here, and the string cast that fell through sent
@@ -188,7 +193,7 @@ class ActivityController extends Controller
             });
 
         $data = $items
-            ->sortByDesc(fn (array $i): string => $i['occurred_at'] ?? '')
+            ->sortByDesc(fn (array $i): int => isset($i['occurred_at']) ? (int) strtotime($i['occurred_at']) : 0)
             ->values()
             ->take($ranged ? self::RANGED_LIMIT : self::LIMIT);
 
