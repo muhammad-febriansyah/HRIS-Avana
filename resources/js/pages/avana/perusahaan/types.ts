@@ -14,7 +14,29 @@ export type Cell = string | number | boolean | null;
 /** A loosely-typed master row; columns/fields index by key. */
 export interface EntityRecord {
     id: number;
-    [key: string]: Cell | number[] | undefined;
+    [key: string]: Cell | number[] | OfficeWifi[] | undefined;
+}
+
+/** An office WiFi network registered on a work location. */
+export interface OfficeWifi {
+    id: number;
+    ssid: string;
+    bssid: string | null;
+    public_ip: string | null;
+    status: string;
+}
+
+/** A public IP employees often clocked in from at a work location. */
+export interface IpSuggestion {
+    ip: string;
+    punches: number;
+    employees: number;
+}
+
+/** The admin's own network plus office IP suggestions, per work location. */
+export interface NetworkInfo {
+    current_ip: string | null;
+    ip_suggestions: Record<number, IpSuggestion[]>;
 }
 
 /** Relation option lists shared by the entity modals. */
@@ -52,6 +74,7 @@ export interface PerusahaanProps {
     workLocations: EntityRecord[];
     shifts: EntityRecord[];
     options: SetupOptions;
+    network: NetworkInfo;
 }
 
 /** A table column descriptor for an entity tab. */

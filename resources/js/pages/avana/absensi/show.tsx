@@ -19,6 +19,13 @@ interface AttendanceDetail {
     late_minutes: number;
     work_minutes: number;
     distance_meter: number | null;
+    verification: {
+        verified_by: string | null;
+        clock_in_ip: string | null;
+        clock_out_ip: string | null;
+        wifi_ssid: string | null;
+        wifi_bssid: string | null;
+    };
     employee: {
         id: number;
         name: string;
@@ -79,6 +86,48 @@ const metaValue: CSSProperties = {
     color: C.text,
     fontWeight: 500,
 };
+
+/** Mirrors the API's `location_verified_by` values. */
+const VERIFIED_BY_LABELS: Record<string, string> = {
+    radius: 'Radius GPS',
+    wifi: 'WiFi kantor',
+    radius_wifi: 'Radius GPS + WiFi kantor',
+};
+
+/** How presence was proven at clock-in and the network it came from. */
+function VerificationNote({
+    verification,
+}: {
+    verification: AttendanceDetail['verification'];
+}) {
+    const parts = [
+        verification.verified_by &&
+            `Terverifikasi lewat ${VERIFIED_BY_LABELS[verification.verified_by] ?? verification.verified_by}`,
+        verification.wifi_ssid && `WiFi ${verification.wifi_ssid}`,
+        verification.clock_in_ip && `IP masuk ${verification.clock_in_ip}`,
+        verification.clock_out_ip && `IP pulang ${verification.clock_out_ip}`,
+    ].filter(Boolean);
+
+    if (parts.length === 0) {
+        return null;
+    }
+
+    return (
+        <div
+            style={{
+                marginTop: 10,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 7,
+                fontSize: 12,
+                color: C.muted,
+            }}
+        >
+            <AIcon name="shield-check" size={14} color={C.muted} />
+            {parts.join(' · ')}
+        </div>
+    );
+}
 
 function ClockCard({
     title,
@@ -436,17 +485,21 @@ export default function AbsensiShow({
                                         color={location.color}
                                     />
                                     {location.label}
-                                    {wl && attendance.distance_meter !== null && (
-                                        <span style={{ fontWeight: 400 }}>
-                                            · {attendance.distance_meter} m
-                                            {wl.radius_meter > 0
-                                                ? ` / radius ${wl.radius_meter} m`
-                                                : ''}
-                                        </span>
-                                    )}
+                                    {wl &&
+                                        attendance.distance_meter !== null && (
+                                            <span style={{ fontWeight: 400 }}>
+                                                · {attendance.distance_meter} m
+                                                {wl.radius_meter > 0
+                                                    ? ` / radius ${wl.radius_meter} m`
+                                                    : ''}
+                                            </span>
+                                        )}
                                 </span>
                             ) : null}
                         </div>
+                        <VerificationNote
+                            verification={attendance.verification}
+                        />
                     </div>
                 </div>
 

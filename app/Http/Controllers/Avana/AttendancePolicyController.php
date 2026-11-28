@@ -36,6 +36,7 @@ class AttendancePolicyController extends Controller
         return Inertia::render('avana/absensi-kebijakan/index', [
             'policy' => [
                 'attendance_scope' => $policy->attendance_scope ?? AttendancePolicy::SCOPE_ASSIGNED,
+                'location_mode' => $policy->locationMode(),
                 'device_binding_enabled' => (bool) ($policy->device_binding_enabled ?? true),
                 'face_mode' => $policy->face_mode ?? AttendancePolicy::FACE_MODE_RECOGNITION,
                 'require_face_enrollment' => (bool) $policy->require_face_enrollment,
@@ -255,6 +256,7 @@ class AttendancePolicyController extends Controller
 
         $data = $request->validate([
             'attendance_scope' => ['required', Rule::in(AttendancePolicy::SCOPES)],
+            'location_mode' => ['sometimes', Rule::in(AttendancePolicy::LOCATION_MODES)],
             'device_binding_enabled' => ['boolean'],
             'face_mode' => ['sometimes', Rule::in(AttendancePolicy::FACE_MODES)],
             'require_face_enrollment' => ['boolean'],

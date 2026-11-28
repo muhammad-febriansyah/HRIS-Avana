@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\SoftDeletes;
 
 final class WorkLocation extends Model
@@ -34,6 +35,16 @@ final class WorkLocation extends Model
     public function branch(): BelongsTo
     {
         return $this->belongsTo(Branch::class);
+    }
+
+    /**
+     * Office WiFi networks that count as being at this location.
+     *
+     * @return HasMany<WorkLocationWifi, $this>
+     */
+    public function wifis(): HasMany
+    {
+        return $this->hasMany(WorkLocationWifi::class);
     }
 
     /**

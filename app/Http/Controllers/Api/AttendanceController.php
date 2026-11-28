@@ -12,6 +12,7 @@ use App\Models\Employee;
 use App\Models\EmployeeFaceEmbedding;
 use App\Models\FaceScanLog;
 use App\Models\WorkLocation;
+use App\Models\WorkLocationWifi;
 use App\Services\FaceRecognitionException;
 use App\Services\FaceRecognitionService;
 use App\Services\FaceScanLogger;
@@ -53,6 +54,10 @@ class AttendanceController extends Controller
      */
     private const SHIFT_TAKEOVER_HOURS = 3;
 
+    private const WIFI_NOT_CONNECTED = 'Anda tidak terhubung ke WiFi kantor. Sambungkan HP ke WiFi kantor lalu coba lagi.';
+
+    private const WIFI_NOT_REGISTERED = 'WiFi kantor belum didaftarkan admin. Hubungi HR.';
+
     public function __construct(
         private readonly FaceScanLogger $scanLogger,
         private readonly FaceRecognitionService $faceRecognition,
@@ -83,6 +88,9 @@ class AttendanceController extends Controller
                 'device_binding_enabled' => (bool) ($policy->device_binding_enabled ?? true),
                 'require_face_enrollment' => (bool) $policy->require_face_enrollment,
                 'require_liveness_challenge' => (bool) $policy->require_liveness_challenge,
+                // radius | wifi | radius_or_wifi | radius_and_wifi — tells the
+                // app whether to read the connected WiFi before clocking.
+                'location_mode' => $policy->locationMode(),
                 'face_enrolled' => $enrolledFace?->isCompatibleWith(
                     $this->faceRecognition->expectedModelVersion(),
                 ) ?? false,
@@ -220,8 +228,12 @@ class AttendanceController extends Controller
             // A punch queued offline may carry no coordinates at all, or ones
             // captured when the queue finally reached the network rather than
             // when the employee actually clocked. Either way the fix cannot be
-            // judged against a radius; see geofenceCheck().
+            // judged against a radius; see locationCheck().
             'location_deferred' => ['nullable', 'boolean'],
+            // The office WiFi the phone is on, when the app can read it. Only
+            // the BSSID is matched; the SSID is kept for HR to read.
+            'wifi_ssid' => ['nullable', 'string', 'max:64'],
+            'wifi_bssid' => ['nullable', 'string', 'max:32'],
             'selfie' => ['nullable', 'image', 'max:4096'],
         ]);
 
@@ -575,16 +587,19 @@ class AttendanceController extends Controller
             ], 422);
         }
 
+        $policy = AttendancePolicy::resolve($employee->tenant_id);
         $scope = $workMode === 'home'
             // An approved WFH day answers to no office, exactly like WFA.
             ? AttendancePolicy::SCOPE_ANYWHERE
-            : $employee->effectiveAttendanceScope(AttendancePolicy::resolve($employee->tenant_id));
+            : $employee->effectiveAttendanceScope($policy);
 
-        $geofence = $this->geofenceCheck($employee, $data, $scope);
+        $check = $this->locationCheck($request, $employee, $data, $scope, $policy);
 
-        if ($geofence instanceof JsonResponse) {
-            return $geofence;
+        if ($check instanceof JsonResponse) {
+            return $check;
         }
+
+        $geofence = $check['location'];
 
         ['status' => $status, 'late_minutes' => $lateMinutes, 'shift_id' => $shiftId] = $this->lateAgainstShift($employee, $clockedAt, $workDate);
 
@@ -596,6 +611,10 @@ class AttendanceController extends Controller
             'clock_in_at' => $clockedAt,
             'clock_in_lat' => $data['latitude'] ?? null,
             'clock_in_lng' => $data['longitude'] ?? null,
+            'clock_in_ip' => $request->ip(),
+            'clock_in_wifi_ssid' => $data['wifi_ssid'] ?? null,
+            'clock_in_wifi_bssid' => WorkLocationWifi::normaliseBssid($data['wifi_bssid'] ?? null),
+            'location_verified_by' => $check['verified_by'],
             'status' => $status,
             'late_minutes' => $lateMinutes,
             'work_mode' => $workMode,
@@ -657,19 +676,21 @@ class AttendanceController extends Controller
 
         // Clock-out follows the mode the day was clocked in under: someone who
         // started an approved WFH day must not be held to the office radius now.
+        $policy = AttendancePolicy::resolve($employee->tenant_id);
         $scope = $attendance->work_mode === 'home'
             ? AttendancePolicy::SCOPE_ANYWHERE
-            : $employee->effectiveAttendanceScope(AttendancePolicy::resolve($employee->tenant_id));
+            : $employee->effectiveAttendanceScope($policy);
 
-        $geofence = $this->geofenceCheck($employee, $data, $scope);
+        $check = $this->locationCheck($request, $employee, $data, $scope, $policy);
 
-        if ($geofence instanceof JsonResponse) {
-            return $geofence;
+        if ($check instanceof JsonResponse) {
+            return $check;
         }
 
         $attendance->clock_out_at = $clockedAt;
         $attendance->clock_out_lat = $data['latitude'] ?? null;
         $attendance->clock_out_lng = $data['longitude'] ?? null;
+        $attendance->clock_out_ip = $request->ip();
         $attendance->work_minutes = (int) $attendance->clock_in_at->diffInMinutes($clockedAt);
         if (($data['face_confidence'] ?? null) !== null) {
             $attendance->face_confidence = $data['face_confidence'];
@@ -840,43 +861,41 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Enforce the work-location geofence for a clock action. Returns the matched
-     * WorkLocation when the caller is inside an allowed area, or a 422
-     * JsonResponse to reject.
+     * Prove the employee is at an allowed work location, the way the tenant's
+     * location mode asks: by GPS radius, by office WiFi, either, or both.
      *
-     * Rejected when there is no allowed location, when GPS is missing, or when
-     * the caller is outside the nearest allowed location's radius. A punch
-     * queued offline (`location_deferred`) is never rejected on location: it is
-     * recorded unfenced and flagged for review.
+     * Returns the matched location and how it was proven, or a 422 to reject.
+     * The location is null when nothing is fenced: WFA, an approved WFH day, or
+     * a punch queued offline (`location_deferred`), which is recorded unfenced
+     * and flagged for review because neither its fix nor its network can be
+     * trusted after the fact.
      *
      * @param  array<string, mixed>  $data
+     * @return array{location: WorkLocation|null, verified_by: string|null}|JsonResponse
      */
-    private function geofenceCheck(Employee $employee, array $data, string $scope): WorkLocation|JsonResponse|null
+    private function locationCheck(Request $request, Employee $employee, array $data, string $scope, AttendancePolicy $policy): array|JsonResponse
     {
+        $unfenced = ['location' => null, 'verified_by' => null];
         $deferred = ($data['location_deferred'] ?? false) === true;
+        $hasGps = isset($data['latitude'], $data['longitude']);
+        $mode = $policy->locationMode();
+        $fenced = $scope !== AttendancePolicy::SCOPE_ANYWHERE && ! $deferred;
 
         // GPS is required even for WFA: the point is still recorded, and the
-        // mock-location check upstream is worthless without it.
-        //
-        // The one exception is a punch queued offline. Its fix either never
-        // existed (a phone with no network often cannot resolve one at all) or
-        // was taken at sync time, hours and kilometres from where the employee
-        // stood — a radius test on it would be fiction either way. Such a punch
-        // is accepted unfenced and flagged `location_deferred` for HR instead
-        // of being lost.
-        if (! isset($data['latitude'], $data['longitude'])) {
-            if ($deferred) {
-                return null;
-            }
+        // mock-location check upstream is worthless without it. A queued punch
+        // is the exception (see above). So is a fenced punch on a mode where
+        // office WiFi alone can vouch for it — GPS often fails indoors, which
+        // is exactly why a tenant turns WiFi on; the WiFi match decides below.
+        $wifiCanStandIn = in_array($mode, [AttendancePolicy::LOCATION_MODE_WIFI, AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI], true);
 
+        if (! $hasGps && ! $deferred && ! ($fenced && $wifiCanStandIn)) {
             return response()->json([
                 'message' => 'Lokasi GPS tidak terdeteksi. Aktifkan izin lokasi lalu coba lagi.',
             ], 422);
         }
 
-        // WFA answers to no office, so there is no radius to be outside of.
-        if ($scope === AttendancePolicy::SCOPE_ANYWHERE || $deferred) {
-            return null;
+        if (! $fenced) {
+            return $unfenced;
         }
 
         $locations = $this->allowedWorkLocations($employee, $scope);
@@ -887,40 +906,172 @@ class AttendanceController extends Controller
             ], 422);
         }
 
-        $latitude = (float) $data['latitude'];
-        $longitude = (float) $data['longitude'];
+        $radius = $hasGps
+            ? $this->nearestLocation($locations, (float) $data['latitude'], (float) $data['longitude'])
+            : null;
+        $bssid = $data['wifi_bssid'] ?? null;
+        $ip = $request->ip();
 
+        return match ($mode) {
+            AttendancePolicy::LOCATION_MODE_WIFI => $this->wifiOnly($locations, $bssid, $ip),
+            AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI => $this->radiusOrWifi($locations, $radius, $bssid, $ip),
+            AttendancePolicy::LOCATION_MODE_RADIUS_AND_WIFI => $this->radiusAndWifi($radius, $bssid, $ip),
+            default => $this->radiusOnly($radius),
+        };
+    }
+
+    /**
+     * The allowed location closest to the point, with whether the point falls
+     * inside its radius (a radius of 0 means unlimited). Null when no allowed
+     * location has a pin.
+     *
+     * @param  Collection<int, WorkLocation>  $locations
+     * @return array{location: WorkLocation, distance: float, radius: int, inside: bool}|null
+     */
+    private function nearestLocation(Collection $locations, float $latitude, float $longitude): ?array
+    {
         $nearest = null;
         $nearestDistance = null;
 
         foreach ($locations as $location) {
             $distance = $location->distanceMeters($latitude, $longitude);
 
-            if ($distance === null) {
-                continue;
-            }
-
-            if ($nearestDistance === null || $distance < $nearestDistance) {
+            if ($distance !== null && ($nearestDistance === null || $distance < $nearestDistance)) {
                 $nearestDistance = $distance;
                 $nearest = $location;
             }
         }
 
         if ($nearest === null) {
-            return response()->json([
-                'message' => 'Titik lokasi kerja belum lengkap. Hubungi HR.',
-            ], 422);
+            return null;
         }
 
         $radius = (int) ($nearest->radius_meter ?? 0);
 
-        if ($radius > 0 && $nearestDistance > $radius) {
+        return [
+            'location' => $nearest,
+            'distance' => $nearestDistance,
+            'radius' => $radius,
+            'inside' => $radius <= 0 || $nearestDistance <= $radius,
+        ];
+    }
+
+    /**
+     * The first allowed location whose active office WiFi matches the punch's
+     * router BSSID or public IP, and whether any of them has WiFi registered.
+     *
+     * @param  Collection<int, WorkLocation>  $locations
+     * @return array{location: WorkLocation|null, configured: bool}
+     */
+    private function wifiLocation(Collection $locations, ?string $bssid, ?string $ip): array
+    {
+        $networks = WorkLocationWifi::query()
+            ->active()
+            ->whereIn('work_location_id', $locations->pluck('id')->all())
+            ->get();
+
+        $match = $networks->first(fn (WorkLocationWifi $wifi): bool => $wifi->matches($bssid, $ip));
+
+        return [
+            'location' => $match !== null ? $locations->firstWhere('id', $match->work_location_id) : null,
+            'configured' => $networks->isNotEmpty(),
+        ];
+    }
+
+    /**
+     * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}|null  $radius
+     * @return array{location: WorkLocation, verified_by: string}|JsonResponse
+     */
+    private function radiusOnly(?array $radius): array|JsonResponse
+    {
+        if ($radius === null) {
+            return response()->json(['message' => 'Titik lokasi kerja belum lengkap. Hubungi HR.'], 422);
+        }
+
+        if (! $radius['inside']) {
+            return response()->json(['message' => $this->outsideMessage($radius)], 422);
+        }
+
+        return ['location' => $radius['location'], 'verified_by' => 'radius'];
+    }
+
+    /**
+     * @param  Collection<int, WorkLocation>  $locations
+     * @return array{location: WorkLocation, verified_by: string}|JsonResponse
+     */
+    private function wifiOnly(Collection $locations, ?string $bssid, ?string $ip): array|JsonResponse
+    {
+        $wifi = $this->wifiLocation($locations, $bssid, $ip);
+
+        if ($wifi['location'] !== null) {
+            return ['location' => $wifi['location'], 'verified_by' => 'wifi'];
+        }
+
+        return response()->json([
+            'message' => $wifi['configured'] ? self::WIFI_NOT_CONNECTED : self::WIFI_NOT_REGISTERED,
+        ], 422);
+    }
+
+    /**
+     * @param  Collection<int, WorkLocation>  $locations
+     * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}|null  $radius
+     * @return array{location: WorkLocation, verified_by: string}|JsonResponse
+     */
+    private function radiusOrWifi(Collection $locations, ?array $radius, ?string $bssid, ?string $ip): array|JsonResponse
+    {
+        $wifi = $this->wifiLocation($locations, $bssid, $ip);
+
+        if ($radius !== null && $radius['inside']) {
+            $sameOffice = $wifi['location'] !== null && $wifi['location']->is($radius['location']);
+
+            return ['location' => $radius['location'], 'verified_by' => $sameOffice ? 'radius_wifi' : 'radius'];
+        }
+
+        if ($wifi['location'] !== null) {
+            return ['location' => $wifi['location'], 'verified_by' => 'wifi'];
+        }
+
+        $where = $radius !== null
+            ? $this->outsideMessage($radius)
+            : 'Lokasi GPS tidak terdeteksi.';
+
+        return response()->json([
+            'message' => rtrim($where, '.').' dan HP tidak terhubung ke WiFi kantor.',
+        ], 422);
+    }
+
+    /**
+     * Both proofs, and for the same office: the WiFi must belong to the
+     * location whose radius the employee is standing in.
+     *
+     * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}|null  $radius
+     * @return array{location: WorkLocation, verified_by: string}|JsonResponse
+     */
+    private function radiusAndWifi(?array $radius, ?string $bssid, ?string $ip): array|JsonResponse
+    {
+        $byRadius = $this->radiusOnly($radius);
+
+        if ($byRadius instanceof JsonResponse) {
+            return $byRadius;
+        }
+
+        $wifi = $this->wifiLocation(collect([$byRadius['location']]), $bssid, $ip);
+
+        if ($wifi['location'] === null) {
             return response()->json([
-                'message' => 'Anda di luar area kantor ('.round($nearestDistance).' m dari titik, radius '.$radius.' m).',
+                'message' => $wifi['configured'] ? self::WIFI_NOT_CONNECTED : self::WIFI_NOT_REGISTERED,
             ], 422);
         }
 
-        return $nearest;
+        return ['location' => $byRadius['location'], 'verified_by' => 'radius_wifi'];
+    }
+
+    /**
+     * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}  $radius
+     */
+    private function outsideMessage(array $radius): string
+    {
+        return 'Anda di luar area kantor ('.round($radius['distance']).' m dari titik, radius '.$radius['radius'].' m).';
     }
 
     /**

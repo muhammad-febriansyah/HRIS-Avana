@@ -27,6 +27,30 @@ const SCOPE_OPTIONS = [
     },
 ] as const;
 
+/** Mirrors AttendancePolicy::LOCATION_MODES. */
+const LOCATION_MODE_OPTIONS = [
+    {
+        value: 'radius',
+        label: 'Radius GPS',
+        hint: 'Karyawan harus berada di dalam radius lokasi kerja.',
+    },
+    {
+        value: 'wifi',
+        label: 'WiFi kantor',
+        hint: 'Karyawan harus tersambung ke WiFi kantor yang terdaftar. Radius tidak dicek.',
+    },
+    {
+        value: 'radius_or_wifi',
+        label: 'Radius ATAU WiFi kantor',
+        hint: 'Cukup salah satu. Membantu karyawan yang GPS-nya meleset di dalam gedung.',
+    },
+    {
+        value: 'radius_and_wifi',
+        label: 'Radius DAN WiFi kantor',
+        hint: 'Wajib dua-duanya, dan WiFi-nya harus milik lokasi yang sama. Paling ketat.',
+    },
+] as const;
+
 /** Mirrors AttendancePolicy::FACE_MODES, strictest first. */
 const FACE_MODE_OPTIONS = [
     {
@@ -48,6 +72,7 @@ const FACE_MODE_OPTIONS = [
 
 interface Policy {
     attendance_scope: string;
+    location_mode: string;
     device_binding_enabled: boolean;
     face_mode: string;
     require_face_enrollment: boolean;
@@ -145,6 +170,61 @@ const sectionHint: CSSProperties = {
     color: C.muted,
     marginBottom: 16,
 };
+
+/** One choice in a stacked radio list, highlighted when selected. */
+function RadioCard({
+    name,
+    label,
+    hint,
+    checked,
+    onSelect,
+}: {
+    name: string;
+    label: string;
+    hint: string;
+    checked: boolean;
+    onSelect: () => void;
+}) {
+    return (
+        <label
+            style={{
+                display: 'flex',
+                gap: 10,
+                alignItems: 'flex-start',
+                cursor: 'pointer',
+                padding: '10px 12px',
+                borderRadius: 10,
+                border: `1px solid ${checked ? C.primary : C.border}`,
+                background: checked ? 'rgba(37,71,249,.04)' : 'transparent',
+            }}
+        >
+            <input
+                type="radio"
+                name={name}
+                checked={checked}
+                onChange={onSelect}
+                style={{ marginTop: 3 }}
+            />
+            <span>
+                <span
+                    style={{
+                        display: 'block',
+                        fontSize: 13.5,
+                        fontWeight: 600,
+                        color: C.text,
+                    }}
+                >
+                    {label}
+                </span>
+                <span
+                    style={{ display: 'block', fontSize: 12, color: C.muted }}
+                >
+                    {hint}
+                </span>
+            </span>
+        </label>
+    );
+}
 
 function Toggle({
     on,
@@ -860,6 +940,64 @@ export default function AbsensiKebijakan({
                                         </label>
                                     ))}
                                 </div>
+
+                                <div style={{ ...sectionTitle, marginTop: 22 }}>
+                                    Verifikasi Lokasi
+                                </div>
+                                <div style={sectionHint}>
+                                    Cara membuktikan karyawan ada di kantor saat
+                                    absen. Daftar WiFi kantor diatur per lokasi
+                                    di Pengaturan → Perusahaan → Lokasi Kerja.
+                                    {form.data.attendance_scope ===
+                                        'anywhere' &&
+                                        ' Tidak berlaku selama Area Absensi WFA.'}
+                                </div>
+
+                                <div
+                                    role="radiogroup"
+                                    aria-label="Verifikasi lokasi"
+                                    style={{
+                                        display: 'flex',
+                                        flexDirection: 'column',
+                                        gap: 8,
+                                        marginTop: 10,
+                                        opacity:
+                                            form.data.attendance_scope ===
+                                            'anywhere'
+                                                ? 0.55
+                                                : 1,
+                                    }}
+                                >
+                                    {LOCATION_MODE_OPTIONS.map((option) => (
+                                        <RadioCard
+                                            key={option.value}
+                                            name="location_mode"
+                                            label={option.label}
+                                            hint={option.hint}
+                                            checked={
+                                                form.data.location_mode ===
+                                                option.value
+                                            }
+                                            onSelect={() =>
+                                                form.setData(
+                                                    'location_mode',
+                                                    option.value,
+                                                )
+                                            }
+                                        />
+                                    ))}
+                                </div>
+                                {form.errors.location_mode && (
+                                    <div
+                                        style={{
+                                            fontSize: 12,
+                                            color: C.red,
+                                            marginTop: 6,
+                                        }}
+                                    >
+                                        {form.errors.location_mode}
+                                    </div>
+                                )}
 
                                 <div style={{ marginTop: 18 }}>
                                     <Toggle
