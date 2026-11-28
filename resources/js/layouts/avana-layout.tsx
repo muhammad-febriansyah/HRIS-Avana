@@ -4,7 +4,7 @@ import type { PropsWithChildren } from 'react';
 import type { CSSProperties } from 'react';
 import CompanySwitcherController from '@/actions/App/Http/Controllers/Avana/CompanySwitcherController';
 import WebsiteSettingController from '@/actions/App/Http/Controllers/Avana/WebsiteSettingController';
-import { GlobalSearch } from '@/components/avana-ui/global-search';
+import { FeatureSearch } from '@/components/avana-ui/feature-search';
 import { NotificationSheet } from '@/components/avana-ui/notification-sheet';
 import type { NotificationItem } from '@/components/avana-ui/notification-sheet';
 import { PayrollPinGate } from '@/components/avana-ui/payroll-pin-gate';
@@ -929,7 +929,7 @@ export default function AvanaLayout({ children }: PropsWithChildren) {
                     >
                         <AIcon name="panel-left" size={18} />
                     </button>
-                    <GlobalSearch nav={navGroups} />
+                    <FeatureSearch nav={navGroups} />
                     <div style={{ flex: 1 }} />
                     {sav?.is_super && sav.tenants.length > 0 && (
                         <div
