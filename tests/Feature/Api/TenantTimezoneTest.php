@@ -181,3 +181,32 @@ it('saves the zone the tenant admin picks', function (): void {
 
     expect(TenantTime::zone($this->tenant->id))->toBe('Asia/Makassar');
 });
+
+it('tells the app which clock the account works to', function (): void {
+    ($this->setZone)('Asia/Makassar');
+
+    ($this->auth)()->getJson('/api/v1/auth/me')
+        ->assertOk()
+        ->assertJsonPath('data.timezone', 'Asia/Makassar')
+        ->assertJsonPath('data.timezone_label', 'WITA');
+});
+
+it('sends a Makassar clock-in with the offset Makassar saw it on', function (): void {
+    ($this->setZone)('Asia/Makassar');
+    ($this->rosterOn)('2026-08-10');
+    Carbon::setTestNow(Carbon::parse('2026-08-10 08:03:00', 'Asia/Makassar'));
+
+    ($this->auth)()->postJson('/api/v1/me/attendance/clock', [
+        'type' => 'in', 'latitude' => -6.2146, 'longitude' => 106.8451,
+    ])->assertOk();
+
+    // The same instant in both feeds: 00:03 UTC, not an hour later.
+    $today = ($this->auth)()->getJson('/api/v1/me/attendance/today')->json('data.clock_in_at');
+    expect(Carbon::parse($today)->utc()->format('H:i'))->toBe('00:03')
+        ->and($today)->toEndWith('+08:00');
+
+    $activity = collect(($this->auth)()->getJson('/api/v1/me/activities')->json('data'))
+        ->first(fn (array $item): bool => $item['type'] === 'attendance'
+            && ($item['detail']['date'] ?? null) === '2026-08-10');
+    expect(Carbon::parse($activity['occurred_at'])->utc()->format('H:i'))->toBe('00:03');
+});

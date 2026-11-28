@@ -1166,7 +1166,9 @@ class AttendanceController extends Controller
             'clock_in' => $a?->clock_in_at?->format('H:i'),
             'clock_out' => $a?->clock_out_at?->format('H:i'),
             // Full ISO timestamp so the app can tick worked-hours to the second.
-            'clock_in_at' => $a?->clock_in_at?->toIso8601String(),
+            // With the office's real offset (see TenantTime::storedInstant),
+            // or the worked-hours ticker runs an hour short in WITA.
+            'clock_in_at' => TenantTime::storedInstant($a?->clock_in_at, $zone)?->toIso8601String(),
             'next_action' => $nextAction,
             'work_mode' => $a?->work_mode,
             'summary' => [

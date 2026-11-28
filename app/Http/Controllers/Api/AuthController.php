@@ -12,6 +12,7 @@ use App\Services\LoginSecurity;
 use App\Support\MobileMenu;
 use App\Support\PrivateFile;
 use App\Support\TenantTheme;
+use App\Support\TenantTime;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -552,6 +553,7 @@ class AuthController extends Controller
 
         $employee = $user->employee;
         $tenant = $user->tenant;
+        $zone = TenantTime::zoneForBranch($user->tenant_id, $employee?->branch_id);
 
         return [
             'id' => $user->id,
@@ -570,6 +572,11 @@ class AuthController extends Controller
             // from, gets a bar without that tab instead of one that leads to a
             // screen the API refuses.
             'tabs' => MobileMenu::tabsForUser($user),
+            // The wall clock this account works to: the branch's zone when it
+            // names one, else the company's. The app shows every time on it,
+            // so a WITA office never reads its own clock-in as WIB.
+            'timezone' => $zone,
+            'timezone_label' => TenantTime::shortLabel($zone),
             // Tenant branding for the mobile splash / white-label after login.
             'tenant' => $tenant !== null ? [
                 'id' => $tenant->id,

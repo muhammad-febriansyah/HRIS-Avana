@@ -120,6 +120,23 @@ final class TenantTime
     }
 
     /**
+     * A stored wall-clock time as the real instant it was, for sending to a
+     * client that converts zones itself.
+     *
+     * Storage holds the office's own hour, but Eloquent reads it back labelled
+     * with the application zone (WIB). Serialised as is, a Makassar 08:00
+     * travels as "08:00+07:00" — an hour later than it happened — and a phone
+     * converting it to WITA shows 09:00. Re-reading the digits on the zone they
+     * were taken on gives "08:00+08:00".
+     */
+    public static function storedInstant(?\DateTimeInterface $stored, string $zone): ?Carbon
+    {
+        return $stored === null
+            ? null
+            : Carbon::parse($stored->format('Y-m-d H:i:s'), $zone);
+    }
+
+    /**
      * Today's date on the tenant's wall clock, as `Y-m-d`.
      */
     public static function today(int|string|null $tenantId): string
