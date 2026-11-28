@@ -137,7 +137,13 @@ export default function ShiftSwapIndex({
                 <KpiRow
                     items={[
                         {
-                            label: 'Menunggu',
+                            label: 'Menunggu Rekan',
+                            value: kpis.awaiting_partner,
+                            icon: 'user-check',
+                            color: C.violet,
+                        },
+                        {
+                            label: 'Menunggu Persetujuan',
                             value: kpis.pending,
                             icon: 'clock',
                             color: C.amber,

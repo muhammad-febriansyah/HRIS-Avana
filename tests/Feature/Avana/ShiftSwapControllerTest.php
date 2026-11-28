@@ -71,7 +71,8 @@ it('renders the shift swap index with the expected props', function (): void {
                 ->has('target_shift_id')
                 ->has('reason')
                 ->has('status')
-                ->has('status_label'))
+                ->has('status_label')
+                ->has('rejection_reason'))
             ->has('employees')
             ->has('shifts')
             ->has('kpis'));

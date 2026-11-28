@@ -16,11 +16,13 @@ use App\Models\Reimbursement;
 use App\Models\Settlement;
 use App\Models\Shift;
 use App\Models\ShiftSchedule;
+use App\Models\ShiftSwap;
 use App\Models\Timesheet;
 use App\Models\WfhRequest;
 use App\Services\ApprovalEngine;
 use App\Services\AttendanceCorrectionApproval;
 use App\Services\LeaveAttendanceMarker;
+use App\Services\ShiftSwapApproval;
 use App\Services\TimesheetApproval;
 use App\Support\Roster;
 use Carbon\CarbonInterface;
@@ -56,6 +58,7 @@ class MssController extends Controller
         'reimburse' => Reimbursement::class,
         'settlement' => Settlement::class,
         'timesheet' => Timesheet::class,
+        'tukar_shift' => ShiftSwap::class,
     ];
 
     /**
@@ -81,6 +84,7 @@ class MssController extends Controller
         'reimburse' => 'Reimbursement',
         'settlement' => 'Settlement',
         'timesheet' => 'Timesheet',
+        'tukar_shift' => 'Tukar Shift',
     ];
 
     /**
@@ -499,6 +503,10 @@ class MssController extends Controller
                 $query->with('project:id,name');
             }
 
+            if ($type === 'tukar_shift') {
+                $query->with(['target:id,full_name', 'requesterShift:id,name', 'targetShift:id,name']);
+            }
+
             foreach ($query->get() as $m) {
                 $out[] = [
                     'id' => "$type-{$m->id}",
@@ -559,6 +567,10 @@ class MssController extends Controller
 
         if ($type === 'timesheet') {
             $query->with('project:id,name');
+        }
+
+        if ($type === 'tukar_shift') {
+            $query->with(['target:id,full_name', 'requesterShift:id,name', 'targetShift:id,name']);
         }
 
         $sortColumn = $byDecidedAt ? 'updated_at' : 'created_at';
@@ -738,6 +750,16 @@ class MssController extends Controller
             return;
         }
 
+        if ($model instanceof ShiftSwap) {
+            if ($approved) {
+                ShiftSwapApproval::finalize($model, $manager->user_id);
+            } else {
+                ShiftSwapApproval::reject($model, $manager->user_id, $reason);
+            }
+
+            return;
+        }
+
         $model->update(['status' => $approved ? 'approved' : 'rejected']);
 
         if ($model instanceof Reimbursement) {
@@ -799,6 +821,7 @@ class MssController extends Controller
             'reimburse' => $model->title ?: 'Reimbursement',
             'settlement' => $model->title ?: 'Settlement',
             'timesheet' => 'Timesheet '.(float) $model->hours.' jam',
+            'tukar_shift' => 'Tukar Shift dengan '.($model->target?->full_name ?? '—'),
             default => ucfirst($type),
         };
     }
@@ -813,6 +836,7 @@ class MssController extends Controller
             'reimburse' => 'Rp '.number_format((float) $model->amount, 0, ',', '.'),
             'settlement' => 'Rp '.number_format((float) $model->total, 0, ',', '.'),
             'timesheet' => ($model->project?->name ?? '—').' · '.($model->date?->format('d M Y') ?? '—'),
+            'tukar_shift' => ($model->date?->format('d M Y') ?? '—').' · '.($model->requesterShift?->name ?? 'Libur').' ⇄ '.($model->targetShift?->name ?? 'Libur'),
             default => '—',
         };
     }

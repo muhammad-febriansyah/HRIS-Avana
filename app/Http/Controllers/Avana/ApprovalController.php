@@ -12,10 +12,12 @@ use App\Models\LeaveRequest;
 use App\Models\OvertimeRequest;
 use App\Models\PermissionRequest;
 use App\Models\Reimbursement;
+use App\Models\ShiftSwap;
 use App\Models\Timesheet;
 use App\Models\User;
 use App\Models\WfhRequest;
 use App\Services\ApprovalEngine;
+use App\Services\ShiftSwapApproval;
 use App\Services\TimesheetApproval;
 use App\Support\DataChangeFields;
 use App\Support\PendingApprover;
@@ -51,6 +53,7 @@ class ApprovalController extends Controller
         'dinas' => DutyTravel::class,
         'data' => DataChangeRequest::class,
         'timesheet' => Timesheet::class,
+        'tukar_shift' => ShiftSwap::class,
     ];
 
     /**
@@ -95,6 +98,7 @@ class ApprovalController extends Controller
         'wfh.approve',
         'attendance.correction.approve',
         'claim.approve',
+        'shift_swap.approve',
     ];
 
     /**
@@ -124,6 +128,7 @@ class ApprovalController extends Controller
         'dinas' => ['approve' => 'Perjalanan dinas disetujui', 'reject' => 'Perjalanan dinas ditolak'],
         'data' => ['approve' => 'Perubahan data disetujui dan diterapkan', 'reject' => 'Perubahan data ditolak'],
         'timesheet' => ['approve' => 'Timesheet disetujui', 'reject' => 'Timesheet ditolak'],
+        'tukar_shift' => ['approve' => 'Tukar shift disetujui — jadwal kedua karyawan sudah ditukar', 'reject' => 'Tukar shift ditolak'],
     ];
 
     /**
@@ -191,6 +196,7 @@ class ApprovalController extends Controller
             'dinas' => $pendingItems->where('type', 'dinas')->count(),
             'data' => $pendingItems->where('type', 'data')->count(),
             'timesheet' => $pendingItems->where('type', 'timesheet')->count(),
+            'tukar_shift' => $pendingItems->where('type', 'tukar_shift')->count(),
             'total' => $pendingItems->count(),
         ];
 
@@ -308,6 +314,10 @@ class ApprovalController extends Controller
                 $model->update(['approver_id' => $request->user()->id, 'decided_at' => now()]);
             }
 
+            if ($model instanceof ShiftSwap) {
+                ShiftSwapApproval::reject($model, (int) $request->user()->id, $request->string('reason')->toString() ?: null);
+            }
+
             if ($model instanceof Timesheet) {
                 TimesheetApproval::reject($model, (int) $request->user()->id, $request->string('reason')->toString() ?: null);
             }
@@ -367,6 +377,10 @@ class ApprovalController extends Controller
 
         if ($type === 'timesheet') {
             $query->with('project:id,name,code');
+        }
+
+        if ($type === 'tukar_shift') {
+            $query->with(['target:id,full_name', 'requesterShift:id,name', 'targetShift:id,name']);
         }
 
         return $query->latest('created_at')
@@ -502,6 +516,7 @@ class ApprovalController extends Controller
             'dinas' => 'Dinas ke '.($model->destination ?: '—'),
             'data' => 'Perubahan Data Pribadi',
             'timesheet' => 'Timesheet '.(float) $model->hours.' jam',
+            'tukar_shift' => 'Tukar Shift dengan '.($model->target?->full_name ?? '—'),
             default => Str::title($type),
         };
     }
@@ -519,6 +534,7 @@ class ApprovalController extends Controller
             'klaim' => $this->klaimDetail($model),
             'data' => $this->dataChangeDetail($model),
             'timesheet' => $this->timesheetDetail($model),
+            'tukar_shift' => ($model->date?->format('d M Y') ?? '—').' · '.($model->requesterShift?->name ?? 'Libur').' ⇄ '.($model->targetShift?->name ?? 'Libur'),
             default => '—',
         };
     }

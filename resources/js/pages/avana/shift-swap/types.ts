@@ -20,6 +20,7 @@ export interface SwapRow {
     reason: string | null;
     status: string;
     status_label: string;
+    rejection_reason: string | null;
 }
 
 /** A selectable employee `{ id, name, employee_number }`. */
@@ -40,6 +41,7 @@ export interface ShiftOption {
 
 /** KPI counters shown at the top of the index page. */
 export interface SwapKpis {
+    awaiting_partner: number;
     pending: number;
     approved: number;
     rejected: number;

@@ -46,6 +46,7 @@ class ApprovalWorkflowController extends Controller
         ['key' => 'duty_travel', 'label' => 'Perjalanan Dinas', 'description' => 'Pengajuan perjalanan dinas', 'icon' => 'plane', 'color' => '#16A34A'],
         ['key' => 'data_change', 'label' => 'Perubahan Data Pribadi', 'description' => 'Pengajuan perubahan data', 'icon' => 'user-round-cog', 'color' => '#DC2626'],
         ['key' => 'timesheet', 'label' => 'Timesheet Proyek', 'description' => 'Pencatatan jam kerja per proyek', 'icon' => 'clock', 'color' => '#0891B2'],
+        ['key' => 'shift_swap', 'label' => 'Tukar Shift', 'description' => 'Tukar shift dengan rekan (setelah rekan setuju)', 'icon' => 'repeat', 'color' => '#0D9488'],
     ];
 
     /**

@@ -46,6 +46,7 @@ export function StatCards({ counts, filter, onFilter }: StatCardsProps) {
             ['dinas', 'Dinas'],
             ['data', 'Perubahan Data'],
             ['timesheet', 'Timesheet'],
+            ['tukar_shift', 'Tukar Shift'],
         ] as const
     ).map(([key, label]) => ({
         key,
