@@ -6,10 +6,10 @@ import {
     CircleMarker,
     MapContainer,
     Popup,
-    TileLayer,
     Tooltip,
     useMap,
 } from 'react-leaflet';
+import { BaseTileLayer } from '../map/base-tile-layer.client';
 import {
     FullscreenButton,
     useFullscreenToggle,
@@ -128,10 +128,7 @@ export default function TrackingMapClient({
             >
                 <MapViewport employees={visible} selectedId={selectedId} />
                 <FullscreenSync isFullscreen={isFullscreen} />
-                <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
+                <BaseTileLayer />
                 {/* Road-snapped trail for the selected employee's last 30
                     minutes. No endpoint pins — the employee's own coloured
                     dot below already marks their current position, and a

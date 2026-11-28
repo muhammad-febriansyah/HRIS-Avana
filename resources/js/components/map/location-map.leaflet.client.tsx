@@ -9,10 +9,10 @@ import {
     MapContainer,
     Marker,
     Popup,
-    TileLayer,
     Tooltip,
     useMap,
 } from 'react-leaflet';
+import { BaseTileLayer } from './base-tile-layer.client';
 import type { LocationMapProps, MapPoint } from './location-map';
 
 // Dropping `_getIconUrl` stops Leaflet from auto-prefixing its imagePath onto
@@ -84,10 +84,7 @@ export default function LocationMapClient({
                 scrollWheelZoom
             >
                 {fit && <FitBounds points={points} />}
-                <TileLayer
-                    attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>'
-                    url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
-                />
+                <BaseTileLayer />
                 {area && area.radius > 0 && (
                     <Circle
                         center={[area.lat, area.lng]}
