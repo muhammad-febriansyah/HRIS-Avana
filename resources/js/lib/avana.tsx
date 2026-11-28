@@ -154,6 +154,10 @@ export function statusBadge(st: string): Badge {
         Cuti: ['#2F54C9', 'rgba(47,84,201,.1)'],
         'Belum Lengkap': ['#D97706', 'rgba(217,119,6,.1)'],
         'Perlu Koreksi': ['#D97706', 'rgba(217,119,6,.1)'],
+        'Menunggu Rekan': ['#7C3AED', 'rgba(124,58,237,.1)'],
+        'Menunggu Persetujuan': ['#D97706', 'rgba(217,119,6,.1)'],
+        'Ditolak Rekan': ['#DC2626', 'rgba(220,38,38,.1)'],
+        Dibatalkan: ['#6B7280', 'rgba(107,114,128,.12)'],
     };
     const c = m[st] ?? m.Draft;
 

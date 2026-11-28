@@ -7,10 +7,10 @@ use App\Models\Employee;
 use App\Models\Shift;
 use App\Models\ShiftSwap;
 use App\Models\User;
-use App\Support\Roster;
+use App\Services\ApprovalEngine;
+use App\Services\ShiftSwapApproval;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -23,17 +23,6 @@ class ShiftSwapController extends Controller
      * The permission module that gates this controller's action-level checks.
      */
     private const MODULE = 'shift_swap';
-
-    /**
-     * Indonesian labels for the status enum.
-     *
-     * @var array<string, string>
-     */
-    private const STATUS_LABELS = [
-        'pending' => 'Menunggu',
-        'approved' => 'Disetujui',
-        'rejected' => 'Ditolak',
-    ];
 
     /**
      * Display the list of shift swap requests for the tenant.
@@ -60,6 +49,7 @@ class ShiftSwapController extends Controller
             'employees' => $this->employeeOptions($tenantId),
             'shifts' => $this->shiftOptions($tenantId),
             'kpis' => [
+                'awaiting_partner' => $swaps->where('status', ShiftSwap::STATUS_AWAITING_PARTNER)->count(),
                 'pending' => $swaps->where('status', 'pending')->count(),
                 'approved' => $swaps->where('status', 'approved')->count(),
                 'rejected' => $swaps->where('status', 'rejected')->count(),
@@ -97,60 +87,64 @@ class ShiftSwapController extends Controller
     }
 
     /**
-     * Approve a pending shift swap request.
+     * Approve a shift swap that the colleague has already agreed to.
+     *
+     * Goes through the approval engine first, so a tenant's multi-step
+     * "Tukar Shift" workflow advances one step here rather than being skipped;
+     * a swap with no workflow is finalized directly. Finalizing trades the two
+     * rosters, or attendance would keep judging both against the old shifts.
      */
     public function approve(Request $request, ShiftSwap $swap): RedirectResponse
     {
         $this->ensureCan($request, 'approve');
         $this->ensureTenantOwnership($request, $swap);
+        $this->ensurePending($swap);
 
-        // Approving a swap has to move the roster, or the two keep their old
-        // shifts and attendance goes on judging them against the wrong start
-        // time — the approval would be paperwork with no effect.
-        if ($swap->status !== 'approved') {
-            $this->applyToRoster($swap);
+        $actorId = (int) $request->user()->id;
+
+        if (! ApprovalEngine::decide($swap, $actorId, 'approve')) {
+            ShiftSwapApproval::finalize($swap, $actorId);
         }
 
-        $swap->update(['status' => 'approved']);
+        if ($swap->fresh()?->status !== ShiftSwap::STATUS_APPROVED) {
+            return back()->with('success', 'Persetujuan tercatat, menunggu tahap berikutnya');
+        }
 
         return back()->with('success', 'Tukar shift disetujui — jadwal kedua karyawan sudah ditukar');
     }
 
     /**
-     * Exchange the two employees' rostered shifts for the swap's date.
-     *
-     * The shifts are read from the roster rather than from the request, so an
-     * approval that lands after someone edited the roster swaps what is
-     * actually there. A day with no row is treated as a day off and swaps as
-     * one — that is what the requester saw when they asked.
-     */
-    private function applyToRoster(ShiftSwap $swap): void
-    {
-        $tenantId = (int) $swap->tenant_id;
-        $date = $swap->date;
-
-        $requesterShift = Roster::scheduleFor($tenantId, (int) $swap->requester_id, $date)?->shift_id
-            ?? $swap->requester_shift_id;
-        $targetShift = Roster::scheduleFor($tenantId, (int) $swap->target_id, $date)?->shift_id
-            ?? $swap->target_shift_id;
-
-        DB::transaction(function () use ($tenantId, $swap, $date, $requesterShift, $targetShift): void {
-            Roster::assign($tenantId, (int) $swap->requester_id, $date, $targetShift);
-            Roster::assign($tenantId, (int) $swap->target_id, $date, $requesterShift);
-        });
-    }
-
-    /**
-     * Reject a pending shift swap request.
+     * Reject a shift swap that is waiting on an approver.
      */
     public function reject(Request $request, ShiftSwap $swap): RedirectResponse
     {
         $this->ensureCan($request, 'approve');
         $this->ensureTenantOwnership($request, $swap);
+        $this->ensurePending($swap);
 
-        $swap->update(['status' => 'rejected']);
+        $actorId = (int) $request->user()->id;
+        $reason = $request->string('reason')->toString() ?: null;
+
+        if (! ApprovalEngine::decide($swap, $actorId, 'reject', $reason)) {
+            ShiftSwapApproval::reject($swap, $actorId, $reason);
+        }
 
         return back()->with('success', 'Tukar shift ditolak');
+    }
+
+    /**
+     * Only a swap on an approver's desk can be decided. One still waiting on
+     * the colleague has not been agreed to, and a closed one is history.
+     */
+    private function ensurePending(ShiftSwap $swap): void
+    {
+        abort_unless(
+            $swap->status === ShiftSwap::STATUS_PENDING,
+            422,
+            $swap->status === ShiftSwap::STATUS_AWAITING_PARTNER
+                ? 'Rekan belum menyetujui tukar shift ini.'
+                : 'Pengajuan ini sudah diproses.',
+        );
     }
 
     /**
@@ -186,7 +180,8 @@ class ShiftSwapController extends Controller
             'target_shift_id' => $swap->target_shift_id,
             'reason' => $swap->reason,
             'status' => $swap->status,
-            'status_label' => self::STATUS_LABELS[$swap->status] ?? $swap->status,
+            'status_label' => $swap->statusLabel(),
+            'rejection_reason' => $swap->rejection_reason,
         ];
     }
 

@@ -14,7 +14,8 @@ export type ApprovalType =
     | 'klaim'
     | 'dinas'
     | 'data'
-    | 'timesheet';
+    | 'timesheet'
+    | 'tukar_shift';
 export type ApprovalStatus = 'pending' | 'approved' | 'rejected' | 'paid';
 export type ApprovalStatusLabel =
     'Menunggu' | 'Disetujui' | 'Ditolak' | 'Dibayar';
@@ -51,6 +52,7 @@ export interface ApprovalCounts {
     dinas: number;
     data: number;
     timesheet: number;
+    tukar_shift: number;
     total: number;
 }
 
@@ -93,4 +95,5 @@ export const typeMeta: Record<
     dinas: { label: 'Dinas', icon: 'plane', color: '#16A34A' },
     data: { label: 'Data', icon: 'user-round-cog', color: '#DC2626' },
     timesheet: { label: 'Timesheet', icon: 'clock', color: '#0891B2' },
+    tukar_shift: { label: 'Tukar Shift', icon: 'repeat', color: '#0D9488' },
 };

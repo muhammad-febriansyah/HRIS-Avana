@@ -18,6 +18,7 @@ use App\Models\PayrollRun;
 use App\Models\PermissionRequest;
 use App\Models\PositionPayrollComponent;
 use App\Models\Reimbursement;
+use App\Models\ShiftSwap;
 use App\Models\Subscription;
 use App\Models\Tenant;
 use App\Models\User;
@@ -170,6 +171,7 @@ class AppServiceProvider extends ServiceProvider
             Reimbursement::class,
             DutyTravel::class,
             DataChangeRequest::class,
+            ShiftSwap::class,
         ] as $requestModel) {
             $requestModel::observe(RequestDecisionObserver::class);
         }

@@ -14,6 +14,7 @@ use App\Models\LeaveRequest;
 use App\Models\OvertimeRequest;
 use App\Models\PermissionRequest;
 use App\Models\Reimbursement;
+use App\Models\ShiftSwap;
 use App\Models\Timesheet;
 use App\Models\User;
 use App\Models\WfhRequest;
@@ -60,6 +61,7 @@ class ApprovalEngine
         DataChangeRequest::class => 'data_change',
         WfhRequest::class => 'wfh',
         Timesheet::class => 'timesheet',
+        ShiftSwap::class => 'shift_swap',
     ];
 
     /**
@@ -1007,6 +1009,7 @@ class ApprovalEngine
                 'approved_by' => $actorUserId,
             ]),
             $approvable instanceof Timesheet => TimesheetApproval::finalize($approvable, $actorUserId),
+            $approvable instanceof ShiftSwap => ShiftSwapApproval::finalize($approvable, $actorUserId),
             $approvable instanceof DataChangeRequest => DataChangeApproval::finalize($approvable, $actorUserId),
             default => $approvable->update(['status' => 'approved']),
         };

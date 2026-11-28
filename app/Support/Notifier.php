@@ -19,6 +19,7 @@ use App\Models\PayrollRun;
 use App\Models\PayrollRunItem;
 use App\Models\PermissionRequest;
 use App\Models\Reimbursement;
+use App\Models\ShiftSwap;
 use App\Models\SocialPost;
 use App\Models\SocialPostComment;
 use App\Models\Subscription;
@@ -55,6 +56,7 @@ final class Notifier
         Reimbursement::class => ['type' => 'reimburse', 'label' => 'Reimbursement'],
         DutyTravel::class => ['type' => 'dinas', 'label' => 'Perjalanan Dinas'],
         DataChangeRequest::class => ['type' => 'data', 'label' => 'Perubahan Data'],
+        ShiftSwap::class => ['type' => 'tukar_shift', 'label' => 'Tukar Shift'],
     ];
 
     /**
@@ -175,6 +177,69 @@ final class Notifier
                 ['Jenis' => $meta['label'], 'Pengaju' => $requesterName],
             );
         }
+    }
+
+    /**
+     * Ask the colleague named in a shift swap whether they agree to trade.
+     * Nothing reaches an approver until they answer.
+     */
+    public static function shiftSwapRequested(ShiftSwap $swap): void
+    {
+        $requesterName = Employee::whereKey($swap->requester_id)->value('full_name') ?? 'Rekan Anda';
+        $date = $swap->date?->translatedFormat('d M Y') ?? '-';
+
+        self::notifyEmployee(
+            $swap,
+            (int) $swap->target_id,
+            'Permintaan Tukar Shift',
+            $requesterName.' mengajak Anda bertukar shift pada '.$date.'. Buka Tukar Shift untuk menerima atau menolak.',
+        );
+    }
+
+    /** Tell the requester their colleague turned the swap down. */
+    public static function shiftSwapPartnerDeclined(ShiftSwap $swap): void
+    {
+        $partnerName = Employee::whereKey($swap->target_id)->value('full_name') ?? 'Rekan Anda';
+        $date = $swap->date?->translatedFormat('d M Y') ?? '-';
+
+        self::notifyEmployee(
+            $swap,
+            (int) $swap->requester_id,
+            'Tukar Shift ditolak rekan',
+            $partnerName.' menolak tukar shift pada '.$date.'.',
+        );
+    }
+
+    /**
+     * One in-app row plus a push for a single employee about a shift swap.
+     * No-op when the employee has no linked user account.
+     */
+    private static function notifyEmployee(ShiftSwap $swap, int $employeeId, string $title, string $body): void
+    {
+        $userId = self::userIdFor($employeeId);
+
+        if ($userId === null) {
+            return;
+        }
+
+        self::insertMany([[
+            'tenant_id' => (int) $swap->tenant_id,
+            'user_id' => $userId,
+            'type' => 'approval',
+            'title' => $title,
+            'body' => $body,
+            'data' => [
+                'link' => ['type' => 'tukar_shift', 'id' => $swap->id],
+                'status' => $swap->status,
+            ],
+        ]]);
+
+        app(FcmService::class)->pushToUsers(
+            [$userId],
+            $title,
+            $body,
+            ['type' => 'tukar_shift', 'id' => $swap->id],
+        );
     }
 
     /**

@@ -214,9 +214,17 @@ Route::prefix('v1')->group(function (): void {
             Route::put('timesheets/{timesheet}', [TimesheetController::class, 'update'])->whereNumber('timesheet');
             Route::delete('timesheets/{timesheet}', [TimesheetController::class, 'destroy'])->whereNumber('timesheet');
 
-            Route::get('shift-swaps', [ShiftSwapController::class, 'index']);
-            Route::post('shift-swaps', [ShiftSwapController::class, 'store']);
-            Route::get('shift-swaps/colleagues', [ShiftSwapController::class, 'colleagues']);
+            // Gated like the tile: a company that switched Tukar Shift off
+            // should not keep a working API behind the hidden menu.
+            Route::middleware('feature:shift_swap')->group(function (): void {
+                Route::get('shift-swaps', [ShiftSwapController::class, 'index']);
+                Route::post('shift-swaps', [ShiftSwapController::class, 'store']);
+                Route::get('shift-swaps/colleagues', [ShiftSwapController::class, 'colleagues']);
+                Route::get('shift-swaps/preview', [ShiftSwapController::class, 'preview']);
+                Route::post('shift-swaps/{swap}/accept', [ShiftSwapController::class, 'accept'])->whereNumber('swap');
+                Route::post('shift-swaps/{swap}/decline', [ShiftSwapController::class, 'decline'])->whereNumber('swap');
+                Route::post('shift-swaps/{swap}/cancel', [ShiftSwapController::class, 'cancel'])->whereNumber('swap');
+            });
 
             Route::get('face', [FaceController::class, 'status']);
             Route::delete('face', [FaceController::class, 'destroy']);
