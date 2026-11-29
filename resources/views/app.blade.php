@@ -32,14 +32,13 @@
             t.src=v;s=b.getElementsByTagName(e)[0];
             s.parentNode.insertBefore(t,s)}(window, document,'script',
             'https://connect.facebook.net/en_US/fbevents.js');
-            fbq('init', '1423275373087087');
+            fbq('init', '1141111195442941');
             fbq('track', 'PageView');
+            {{-- Previous pixel, hidden. Its AddToCart and Lead fired on every page load.
+            fbq('init', '1423275373087087');
             fbq('track', 'AddToCart');
             fbq('track', 'Lead');
-
-            {{-- Second pixel: trackSingle keeps the first one from counting PageView twice. --}}
-            fbq('init', '1141111195442941');
-            fbq('trackSingle', '1141111195442941', 'PageView');
+            --}}
         </script>
         <!-- End Meta Pixel Code -->
 
@@ -108,8 +107,10 @@
         height="0" width="0" style="display:none;visibility:hidden"></iframe></noscript>
         <!-- End Google Tag Manager (noscript) -->
         <noscript>
+            {{-- Previous pixel, hidden.
             <img height="1" width="1" style="display:none"
                 src="https://www.facebook.com/tr?id=1423275373087087&ev=PageView&noscript=1" />
+            --}}
             <img height="1" width="1" style="display:none"
                 src="https://www.facebook.com/tr?id=1141111195442941&ev=PageView&noscript=1" />
         </noscript>

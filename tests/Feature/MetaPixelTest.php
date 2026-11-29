@@ -1,30 +1,28 @@
 <?php
 
-test('sends the AddToCart event from the Meta Pixel code in the page head', function (): void {
+test('loads the AvanaHR Meta Pixel in the page head and noscript fallback', function (): void {
     $this->withoutVite();
 
     $this->get('/')
         ->assertOk()
         ->assertSeeInOrder([
+            "fbq('init', '1141111195442941');",
             "fbq('track', 'PageView');",
-            "fbq('track', 'AddToCart');",
-            "fbq('track', 'Lead');",
+            'https://www.facebook.com/tr?id=1141111195442941&ev=PageView&noscript=1',
         ], false);
 });
 
-test('loads the second Meta Pixel without double counting the first one', function (): void {
+test('keeps the previous Meta Pixel and its page load events out of the page', function (): void {
     $this->withoutVite();
 
-    $response = $this->get('/')
+    $this->get('/')
         ->assertOk()
-        ->assertSeeInOrder([
-            "fbq('init', '1423275373087087');",
-            "fbq('track', 'PageView');",
-            "fbq('init', '1141111195442941');",
-            "fbq('trackSingle', '1141111195442941', 'PageView');",
-            'https://www.facebook.com/tr?id=1423275373087087&ev=PageView&noscript=1',
-            'https://www.facebook.com/tr?id=1141111195442941&ev=PageView&noscript=1',
-        ], false);
+        ->assertDontSee('1423275373087087', false)
+        ->assertDontSee("fbq('track', 'AddToCart');", false)
+        ->assertDontSee("fbq('track', 'Lead');", false);
+});
 
-    expect(substr_count($response->getContent(), "fbq('track', 'PageView');"))->toBe(1);
+test('tracks registrations with the same Meta Pixel as the page head', function (): void {
+    expect(file_get_contents(resource_path('js/app.tsx')))
+        ->toContain("const META_PIXEL_ID = '1141111195442941';");
 });
