@@ -40,21 +40,29 @@ function PublicPageViewTracker({
 }: {
     initialComponent: string;
 }) {
-    const initialViewTracked = useRef(false);
-
-    const trackPublicPageView = (component: string): void => {
-        if (component !== 'welcome' && !component.startsWith('public/')) {
-            return;
-        }
-
-        metaPixel()?.('track', 'ViewContent');
-    };
+    const lastTrackedPath = useRef<string | null>(null);
 
     useEffect(() => {
-        if (!initialViewTracked.current) {
-            initialViewTracked.current = true;
-            trackPublicPageView(initialComponent);
-        }
+        // Inertia also fires `navigate` for the page it boots with, and may
+        // fire it more than once per visit, so a path that is still on screen
+        // is never reported again.
+        const trackPublicPageView = (component: string): void => {
+            const path = window.location.pathname;
+
+            if (path === lastTrackedPath.current) {
+                return;
+            }
+
+            lastTrackedPath.current = path;
+
+            if (component !== 'welcome' && !component.startsWith('public/')) {
+                return;
+            }
+
+            metaPixel()?.('track', 'ViewContent');
+        };
+
+        trackPublicPageView(initialComponent);
 
         const stopTrackingViews = router.on('navigate', (event) => {
             trackPublicPageView(event.detail.page.component);
