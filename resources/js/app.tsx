@@ -21,7 +21,7 @@ interface TenantAuth {
     tenant?: { name?: string; company_name?: string | null } | null;
 }
 
-const META_PIXEL_ID = '1423275373087087';
+const META_PIXEL_ID = '1141111195442941';
 
 type MetaPixel = (command: string, ...args: unknown[]) => void;
 
