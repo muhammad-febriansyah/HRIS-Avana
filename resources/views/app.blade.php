@@ -36,6 +36,10 @@
             fbq('track', 'PageView');
             fbq('track', 'AddToCart');
             fbq('track', 'Lead');
+
+            {{-- Second pixel: trackSingle keeps the first one from counting PageView twice. --}}
+            fbq('init', '1141111195442941');
+            fbq('trackSingle', '1141111195442941', 'PageView');
         </script>
         <!-- End Meta Pixel Code -->
 
@@ -106,6 +110,8 @@
         <noscript>
             <img height="1" width="1" style="display:none"
                 src="https://www.facebook.com/tr?id=1423275373087087&ev=PageView&noscript=1" />
+            <img height="1" width="1" style="display:none"
+                src="https://www.facebook.com/tr?id=1141111195442941&ev=PageView&noscript=1" />
         </noscript>
         <x-inertia::app />
     </body>
