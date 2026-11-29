@@ -5,6 +5,7 @@ import { toast } from 'sonner';
 import RosterController from '@/actions/App/Http/Controllers/Avana/RosterController';
 import { AIcon, C } from '@/lib/avana';
 import { ShiftLegend, WeekNavigator } from './components';
+import { RosterImportModal } from './import-modal';
 import { PatternPanel } from './pattern-panel';
 import { RosterGrid } from './roster-grid';
 import { RosterPlanModal } from './roster-plan-modal';
@@ -38,6 +39,7 @@ export default function AvanaRoster({
 }: RosterProps) {
     const { flash } = usePage<FlashProps>().props;
     const [openCell, setOpenCell] = useState<string | null>(null);
+    const [importing, setImporting] = useState(false);
     const [planEmployee, setPlanEmployee] = useState<
         RosterProps['employees'][number] | null
     >(null);
@@ -324,6 +326,26 @@ export default function AvanaRoster({
                     <div style={{ flex: 1 }} />
 
                     <button
+                        onClick={() => setImporting(true)}
+                        style={{
+                            display: 'inline-flex',
+                            alignItems: 'center',
+                            gap: 6,
+                            padding: '8px 14px',
+                            borderRadius: 9,
+                            border: `1px solid ${C.border}`,
+                            background: '#fff',
+                            color: C.navy,
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            cursor: 'pointer',
+                        }}
+                    >
+                        <AIcon name="upload" size={14} color={C.muted} />
+                        Upload jadwal
+                    </button>
+
+                    <button
                         onClick={copyWeek}
                         style={{
                             display: 'inline-flex',
@@ -370,6 +392,12 @@ export default function AvanaRoster({
                         zIndex: 30,
                         background: 'transparent',
                     }}
+                />
+            )}
+            {importing && (
+                <RosterImportModal
+                    weekStart={week_start}
+                    onClose={() => setImporting(false)}
                 />
             )}
             {planEmployee && (

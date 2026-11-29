@@ -2,13 +2,16 @@
 
 namespace App\Http\Controllers\Avana;
 
+use App\Exports\RosterTemplateExport;
 use App\Http\Controllers\Controller;
+use App\Imports\RosterRowsImport;
 use App\Models\Attendance;
 use App\Models\Employee;
 use App\Models\RosterPattern;
 use App\Models\RosterPlan;
 use App\Models\Shift;
 use App\Models\ShiftSchedule;
+use App\Services\RosterImport;
 use App\Support\Roster;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
@@ -19,6 +22,9 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
+use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class RosterController extends Controller
 {
@@ -466,6 +472,67 @@ class RosterController extends Controller
         }
 
         return back()->with('success', $message);
+    }
+
+    /**
+     * The fill-in workbook for a date range, holding the roster as it stands.
+     */
+    public function template(Request $request, RosterImport $roster): BinaryFileResponse
+    {
+        $this->authorize('create', Attendance::class);
+
+        $data = $request->validate([
+            'start_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before:2100-01-01'],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date', 'before:2100-01-01'],
+        ]);
+
+        $start = Carbon::parse($data['start_date']);
+        $end = Carbon::parse($data['end_date']);
+
+        if ($start->diffInDays($end) >= RosterImport::MAX_DAYS) {
+            throw ValidationException::withMessages([
+                'end_date' => sprintf('Rentang maksimal %d hari.', RosterImport::MAX_DAYS),
+            ]);
+        }
+
+        $template = $roster->template((int) $request->user()->tenant_id, $start, $end);
+
+        return Excel::download(
+            new RosterTemplateExport($template['headings'], $template['rows'], $template['shifts']),
+            "jadwal-absensi-{$data['start_date']}-sd-{$data['end_date']}.xlsx",
+        );
+    }
+
+    /**
+     * Read a filled-in workbook back into the roster.
+     */
+    public function import(Request $request, RosterImport $roster): RedirectResponse
+    {
+        $this->authorize('create', Attendance::class);
+
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:xlsx,xls,csv,txt', 'max:4096'],
+        ], [
+            'file.required' => 'Pilih berkas jadwal dulu.',
+            'file.mimes' => 'Unggah berkas .xlsx, .xls atau .csv.',
+            'file.max' => 'Ukuran berkas maksimal 4 MB.',
+        ]);
+
+        try {
+            $sheet = Excel::toArray(new RosterRowsImport, $request->file('file'))[0] ?? [];
+        } catch (SpreadsheetException $exception) {
+            report($exception);
+
+            throw ValidationException::withMessages([
+                'file' => 'Berkas tidak bisa dibaca. Simpan ulang sebagai .xlsx lalu coba lagi.',
+            ]);
+        }
+
+        $result = $roster->import((int) $request->user()->tenant_id, $sheet);
+
+        return back()->with('success', $result['changed'] === 0
+            ? 'Tidak ada perubahan: semua jadwal di berkas sudah sama.'
+            : "{$result['changed']} jadwal untuk {$result['employees']} karyawan disimpan dari berkas.");
     }
 
     /**
