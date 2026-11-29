@@ -71,7 +71,16 @@ return [
     // Sends a hashed email and phone to Meta when a company registers. Off by
     // default: the published privacy policy has to cover ad matching first.
     'meta_pixel' => [
+        // Also written in app.blade.php and app.tsx; MetaPixelTest keeps the
+        // three in step.
+        'id' => '1141111195442941',
         'advanced_matching' => (bool) env('META_PIXEL_ADVANCED_MATCHING', false),
+
+        // Conversions API. Server-side events stay off until a token is set,
+        // so only production should have one.
+        'capi_access_token' => env('META_CAPI_ACCESS_TOKEN'),
+        'capi_test_event_code' => env('META_CAPI_TEST_EVENT_CODE'),
+        'graph_version' => env('META_GRAPH_VERSION', 'v24.0'),
     ],
 
 ];

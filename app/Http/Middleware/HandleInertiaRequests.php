@@ -7,6 +7,7 @@ use App\Models\Tenant;
 use App\Models\TenantMembership;
 use App\Models\User;
 use App\Models\WebsiteSetting;
+use App\Services\MetaConversionsApi;
 use App\Support\Access;
 use App\Support\AvanaNav;
 use App\Support\MetaAdvancedMatching;
@@ -102,6 +103,7 @@ class HandleInertiaRequests extends Middleware
                 // One-time hand-off of a freshly issued tenant admin password.
                 'credentials' => fn () => $this->session($request, 'credentials'),
                 'metaPixelMatch' => fn () => $this->session($request, MetaAdvancedMatching::SESSION_KEY),
+                'metaPixelEventId' => fn () => $this->session($request, MetaConversionsApi::EVENT_ID_SESSION_KEY),
             ],
             // Whether the Payroll menu sits behind the PIN and is locked right
             // now — read by the popup that intercepts navigation into it.

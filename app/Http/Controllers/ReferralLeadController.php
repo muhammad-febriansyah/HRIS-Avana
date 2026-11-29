@@ -6,6 +6,7 @@ use App\Http\Middleware\CaptureReferral;
 use App\Models\Partner;
 use App\Models\ReferralLead;
 use App\Rules\PhoneNumber;
+use App\Services\MetaConversionsApi;
 use App\Support\MetaAdvancedMatching;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -42,7 +43,7 @@ class ReferralLeadController extends Controller
         ]);
     }
 
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, MetaConversionsApi $metaConversions): RedirectResponse
     {
         $validated = $request->validate([
             'company_name' => ['required', 'string', 'max:255'],
@@ -60,6 +61,7 @@ class ReferralLeadController extends Controller
         return back()->with([
             'success' => 'Data Anda sudah kami terima. Tim AvanaHR akan segera menghubungi Anda.',
             ...MetaAdvancedMatching::flashData($validated['email'], $validated['phone']),
+            ...$metaConversions->trackRegistration($request, $validated['email'], $validated['phone']),
         ]);
     }
 }

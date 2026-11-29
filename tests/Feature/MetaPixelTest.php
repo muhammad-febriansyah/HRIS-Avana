@@ -26,3 +26,7 @@ test('tracks registrations with the same Meta Pixel as the page head', function 
     expect(file_get_contents(resource_path('js/app.tsx')))
         ->toContain("const META_PIXEL_ID = '1141111195442941';");
 });
+
+test('reports server events to the same Meta Pixel as the page head', function (): void {
+    expect(config('services.meta_pixel.id'))->toBe('1141111195442941');
+});

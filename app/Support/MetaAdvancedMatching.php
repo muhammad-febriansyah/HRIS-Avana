@@ -21,15 +21,25 @@ final class MetaAdvancedMatching
      */
     public static function flashData(string $email, string $phone): array
     {
+        $hashes = self::hashes($email, $phone);
+
+        return $hashes === [] ? [] : [self::SESSION_KEY => $hashes];
+    }
+
+    /**
+     * Normalised SHA-256 hashes, empty while the feature is off.
+     *
+     * @return array{}|array{em: string, ph: string}
+     */
+    public static function hashes(string $email, string $phone): array
+    {
         if (! config('services.meta_pixel.advanced_matching')) {
             return [];
         }
 
         return [
-            self::SESSION_KEY => [
-                'em' => hash('sha256', self::normalizeEmail($email)),
-                'ph' => hash('sha256', self::normalizePhone($phone)),
-            ],
+            'em' => hash('sha256', self::normalizeEmail($email)),
+            'ph' => hash('sha256', self::normalizePhone($phone)),
         ];
     }
 

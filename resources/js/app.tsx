@@ -62,15 +62,30 @@ function PublicPageViewTracker({
 
         const stopTrackingRegistrations = router.on('success', (event) => {
             const flash = event.detail.page.props.flash as
-                | { metaPixelMatch?: MetaPixelMatch | null }
+                | {
+                      metaPixelMatch?: MetaPixelMatch | null;
+                      metaPixelEventId?: string | null;
+                  }
                 | undefined;
 
-            if (!flash?.metaPixelMatch) {
+            if (!flash?.metaPixelMatch && !flash?.metaPixelEventId) {
                 return;
             }
 
-            metaPixel()?.('init', META_PIXEL_ID, flash.metaPixelMatch);
-            metaPixel()?.('track', 'CompleteRegistration');
+            if (flash.metaPixelMatch) {
+                metaPixel()?.('init', META_PIXEL_ID, flash.metaPixelMatch);
+            }
+
+            // The server sent the same event ID through the Conversions API;
+            // Meta needs it on both sides to count the registration once.
+            metaPixel()?.(
+                'track',
+                'CompleteRegistration',
+                {},
+                flash.metaPixelEventId
+                    ? { eventID: flash.metaPixelEventId }
+                    : undefined,
+            );
         });
 
         return () => {
