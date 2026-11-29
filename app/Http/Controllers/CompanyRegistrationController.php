@@ -7,6 +7,7 @@ use App\Http\Middleware\CaptureReferral;
 use App\Models\Partner;
 use App\Models\TenantRegistration;
 use App\Rules\PhoneNumber;
+use App\Services\MetaConversionsApi;
 use App\Support\MetaAdvancedMatching;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -27,7 +28,7 @@ use Illuminate\Validation\Rules\Password;
  */
 class CompanyRegistrationController extends Controller
 {
-    public function store(Request $request): RedirectResponse
+    public function store(Request $request, MetaConversionsApi $metaConversions): RedirectResponse
     {
         $validated = $request->validate([
             'company_name' => ['required', 'string', 'max:255'],
@@ -78,6 +79,7 @@ class CompanyRegistrationController extends Controller
         return back()->with([
             'success' => 'Pendaftaran diterima. Tim AvanaHR akan meninjau dan mengaktifkan akun Anda.',
             ...MetaAdvancedMatching::flashData($validated['admin_email'], $validated['phone']),
+            ...$metaConversions->trackRegistration($request, $validated['admin_email'], $validated['phone']),
         ]);
     }
 }

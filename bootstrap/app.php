@@ -25,7 +25,9 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
-        $middleware->encryptCookies(except: ['appearance', 'sidebar_state']);
+        // `_fbp` and `_fbc` are written in plain text by the Meta Pixel; left to
+        // the decrypter they would reach MetaConversionsApi as null.
+        $middleware->encryptCookies(except: ['appearance', 'sidebar_state', '_fbp', '_fbc']);
 
         $middleware->alias([
             'token.fresh' => EnsureFreshToken::class,
