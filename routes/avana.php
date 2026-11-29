@@ -448,6 +448,8 @@ Route::middleware(['auth', 'verified', EnsureAvanaAccess::class, LogPageActivity
     Route::get('roster', [RosterController::class, 'index'])->name('roster');
     Route::post('roster', [RosterController::class, 'store'])->name('roster.store');
     Route::post('roster/bulk', [RosterController::class, 'bulkStore'])->name('roster.bulk');
+    Route::get('roster/template', [RosterController::class, 'template'])->name('roster.template');
+    Route::post('roster/import', [RosterController::class, 'import'])->name('roster.import');
     Route::post('roster/copy-week', [RosterController::class, 'copyPreviousWeek'])->name('roster.copy-week');
     Route::post('roster/apply-pattern', [RosterController::class, 'applyPattern'])->name('roster.apply-pattern');
     Route::delete('roster/{schedule}', [RosterController::class, 'destroy'])->name('roster.destroy');
