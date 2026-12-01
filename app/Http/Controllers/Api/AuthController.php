@@ -9,6 +9,7 @@ use App\Models\BiometricCredential;
 use App\Models\User;
 use App\Models\UserDevice;
 use App\Services\LoginSecurity;
+use App\Support\FeatureGate;
 use App\Support\MobileMenu;
 use App\Support\PrivateFile;
 use App\Support\SubscriptionStatus;
@@ -405,16 +406,20 @@ class AuthController extends Controller
     }
 
     /**
-     * The refusal for an account whose company's term has run out, or null.
+     * The refusal for an account whose company's term has run out or that was
+     * switched off, or null.
      *
      * Every data endpoint answers 402 by then, so letting the account in only
      * led to an app with nothing in it. A 403 because that is the status every
      * installed version already reads as "this session is over", and not a 401,
-     * which would make it throw away the fingerprint credential.
+     * which would make it throw away the fingerprint credential. Both reasons
+     * share one `code`, the one installed versions know to end a session on.
      */
     private function subscriptionLock(User $user): ?JsonResponse
     {
-        if (! SubscriptionStatus::locks($user)) {
+        $reason = SubscriptionStatus::lockReason($user);
+
+        if ($reason === null) {
             return null;
         }
 
@@ -423,8 +428,11 @@ class AuthController extends Controller
         return response()->json([
             'locked' => true,
             'code' => 'subscription_expired',
-            'message' => 'Masa langganan AvanaHR perusahaan Anda berakhir pada '.($notice['end_date_label'] ?? '-')
-                .'. Hubungi admin perusahaan untuk memperpanjang.',
+            'reason' => $reason,
+            'message' => $reason === SubscriptionStatus::LOCK_DEACTIVATED
+                ? 'Akun AvanaHR perusahaan Anda sedang tidak aktif. Hubungi admin perusahaan Anda.'
+                : 'Masa langganan AvanaHR perusahaan Anda berakhir pada '.($notice['end_date_label'] ?? '-')
+                    .'. Hubungi admin perusahaan untuk memperpanjang.',
             'end_date' => $notice['end_date'] ?? null,
         ], 403);
     }
@@ -620,6 +628,10 @@ class AuthController extends Controller
             // from, gets a bar without that tab instead of one that leads to a
             // screen the API refuses.
             'tabs' => MobileMenu::tabsForUser($user),
+            // Which modules are on, for the parts of the app that are neither a
+            // tile nor a tab (the floating AI button). Null for an account
+            // nothing is gated for, which the app reads as everything on.
+            'features' => FeatureGate::codesFor($user)?->values()->all(),
             // The wall clock this account works to: the branch's zone when it
             // names one, else the company's. The app shows every time on it,
             // so a WITA office never reads its own clock-in as WIB.

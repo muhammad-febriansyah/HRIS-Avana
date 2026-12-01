@@ -61,6 +61,7 @@ it('refuses the sign-in of a lapsed company and says why', function (): void {
         ->assertJson([
             'locked' => true,
             'code' => 'subscription_expired',
+            'reason' => 'expired',
             'message' => 'Masa langganan AvanaHR perusahaan Anda berakhir pada '
                 .now()->subWeek()->locale('id')->translatedFormat('d F Y')
                 .'. Hubungi admin perusahaan untuk memperpanjang.',
@@ -157,4 +158,34 @@ it('refuses before and after the second factor', function (): void {
             Fortify::currentEncrypter()->decrypt($this->employee->fresh()->two_factor_secret),
         ),
     ])->assertForbidden()->assertJson(['code' => 'subscription_expired'])->assertJsonMissingPath('access_token');
+});
+
+it('shuts a switched-off company out, whatever its term says', function (string $status): void {
+    endTermOn(now()->addMonth()->toDateString());
+    $token = lockedLogin()->assertOk()->json('access_token');
+
+    $this->tenant->update(['status' => $status]);
+
+    $refusal = [
+        'locked' => true,
+        'code' => 'subscription_expired',
+        'reason' => 'deactivated',
+        'message' => 'Akun AvanaHR perusahaan Anda sedang tidak aktif. Hubungi admin perusahaan Anda.',
+    ];
+
+    lockedLogin()->assertForbidden()->assertJson($refusal)->assertJsonMissingPath('access_token');
+    lockedApi('GET', 'auth/me', token: $token)->assertForbidden()->assertJson($refusal);
+    lockedApi('GET', 'me/profile', token: $token)->assertStatus(402)->assertJson(['code' => 'subscription_expired', 'reason' => 'deactivated']);
+    lockedApi('POST', 'me/attendance/clock', ['type' => 'in'], $token)->assertStatus(402);
+    lockedApi('POST', 'auth/refresh', token: $token)->assertForbidden()->assertJsonMissingPath('access_token');
+
+    $this->tenant->update(['status' => 'active']);
+    lockedLogin()->assertOk();
+})->with(['inactive', 'suspended']);
+
+it('leaves a trial company alone', function (): void {
+    endTermOn(now()->addMonth()->toDateString());
+    $this->tenant->update(['status' => 'trial']);
+
+    lockedLogin()->assertOk();
 });

@@ -138,3 +138,52 @@ it('leaves an open-ended tenant alone', function (): void {
         ->get('/dashboard')
         ->assertOk();
 });
+
+it('locks a switched-off client out of the web, renewal included', function (string $status): void {
+    $this->tenant->update(['status' => $status, 'end_date' => now()->addMonth()->toDateString()]);
+    SubscriptionStatus::forget();
+
+    foreach ([route('dashboard'), route('avana.employees.index'), route('avana.langganan')] as $url) {
+        actingAs($this->tenantAdmin)->get($url)->assertRedirect(route('avana.locked'));
+    }
+
+    // Paying would put the client back on `active`.
+    actingAs($this->tenantAdmin)
+        ->post(route('avana.langganan.purchase'), ['package_id' => 1, 'cycle' => 'monthly'])
+        ->assertRedirect(route('avana.locked'));
+
+    actingAs($this->tenantAdmin)
+        ->get(route('avana.locked'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->component('avana/langganan/locked', false)
+            ->where('deactivated', true)
+            ->where('canRenew', false)
+            ->etc());
+
+    expect(SubscriptionOrder::count())->toBe(0);
+})->with(['inactive', 'suspended']);
+
+it('says switched off rather than lapsed when a client is both', function (): void {
+    $this->tenant->update(['status' => 'suspended']);
+
+    actingAs($this->tenantAdmin)
+        ->get(route('avana.langganan'))
+        ->assertRedirect(route('avana.locked'));
+});
+
+it('keeps offering the renewal to a client that only lapsed', function (): void {
+    actingAs($this->tenantAdmin)
+        ->get(route('avana.locked'))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('deactivated', false)
+            ->where('canRenew', true)
+            ->etc());
+});
+
+it('lets a super admin work on a switched-off client', function (): void {
+    $this->tenant->update(['status' => 'inactive']);
+
+    actingAs($this->superAdmin)->get(route('avana.klien'))->assertOk();
+});

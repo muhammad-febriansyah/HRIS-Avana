@@ -27,6 +27,21 @@ final class SubscriptionStatus
      */
     public const CRITICAL_DAYS = 7;
 
+    /** The client was switched off by the platform. */
+    public const LOCK_DEACTIVATED = 'deactivated';
+
+    /** The client's term ran out. */
+    public const LOCK_EXPIRED = 'expired';
+
+    /**
+     * Tenant statuses that close the product. The renewal page is no way out
+     * of these: paying puts a client back on `active`, which would undo a
+     * suspension nobody meant to lift.
+     *
+     * @var list<string>
+     */
+    private const DEACTIVATED_STATUSES = ['suspended', 'inactive'];
+
     /**
      * Days-left values that earn their own notification, newest first. A tenant
      * gets at most one notification per milestone per period, so a daily run is
@@ -70,16 +85,37 @@ final class SubscriptionStatus
     }
 
     /**
-     * Whether a lapsed term shuts this account out. Super admins never are:
-     * platform staff must be able to work on a lapsed client.
+     * Why this account is shut out, or null when it is not: the client was
+     * switched off in Klien / Tenant, or its term ran out. Super admins never
+     * are: platform staff must be able to work on such a client.
+     *
+     * Being switched off comes first — renewing would not be the way back in.
+     *
+     * @return self::LOCK_*|null
+     */
+    public static function lockReason(User $user): ?string
+    {
+        if ($user->tenant_id === null || $user->isSuperAdmin()) {
+            return null;
+        }
+
+        /** @var Tenant|null $tenant */
+        $tenant = $user->tenant;
+
+        return match (true) {
+            $tenant === null => null,
+            in_array($tenant->status, self::DEACTIVATED_STATUSES, true) => self::LOCK_DEACTIVATED,
+            self::isExpired($tenant) => self::LOCK_EXPIRED,
+            default => null,
+        };
+    }
+
+    /**
+     * Whether the account is shut out, for any reason.
      */
     public static function locks(User $user): bool
     {
-        if ($user->tenant_id === null || $user->isSuperAdmin()) {
-            return false;
-        }
-
-        return $user->tenant !== null && self::isExpired($user->tenant);
+        return self::lockReason($user) !== null;
     }
 
     /**

@@ -133,10 +133,13 @@ class TenantSubscriptionController extends Controller
     {
         $user = $request->user();
         $tenant = $this->tenant($request);
+        $deactivated = SubscriptionStatus::lockReason($user) === SubscriptionStatus::LOCK_DEACTIVATED;
 
         return Inertia::render('avana/langganan/locked', [
             'subscription' => SubscriptionStatus::forTenant($tenant),
-            'canRenew' => $user->isSuperAdmin() || $user->hasPermissionTo(self::MODULE.'.view'),
+            'deactivated' => $deactivated,
+            'canRenew' => ! $deactivated
+                && ($user->isSuperAdmin() || $user->hasPermissionTo(self::MODULE.'.view')),
             'tenantName' => $tenant->company_name ?? $tenant->name,
         ]);
     }
