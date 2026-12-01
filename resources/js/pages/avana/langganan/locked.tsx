@@ -15,6 +15,8 @@ interface PageProps {
         level: string;
         package: string | null;
     } | null;
+    /** The platform switched this client off, so renewing is no way back in. */
+    deactivated: boolean;
     canRenew: boolean;
     tenantName: string;
 }
@@ -25,6 +27,7 @@ type SharedProps = {
 
 export default function Locked({
     subscription,
+    deactivated,
     canRenew,
     tenantName,
 }: PageProps) {
@@ -39,7 +42,9 @@ export default function Locked({
 
     return (
         <>
-            <Head title="Langganan Berakhir" />
+            <Head
+                title={deactivated ? 'Akun Tidak Aktif' : 'Langganan Berakhir'}
+            />
             <div
                 style={{
                     minHeight: '100%',
@@ -82,7 +87,9 @@ export default function Locked({
                             margin: 0,
                         }}
                     >
-                        Langganan telah berakhir
+                        {deactivated
+                            ? 'Akun perusahaan tidak aktif'
+                            : 'Langganan telah berakhir'}
                     </h1>
 
                     <div
@@ -95,12 +102,18 @@ export default function Locked({
                     >
                         Semua fitur AvanaHR untuk <strong>{tenantName}</strong>{' '}
                         dikunci sementara
-                        {subscription
+                        {!deactivated && subscription
                             ? ` karena masa aktif berakhir pada ${subscription.end_date_label}`
                             : ''}
-                        {daysOver > 0 ? ` (${daysOver} hari lalu)` : ''}. Data
-                        Anda tetap aman dan langsung bisa dipakai kembali
-                        setelah langganan diperpanjang.
+                        {!deactivated && daysOver > 0
+                            ? ` (${daysOver} hari lalu)`
+                            : ''}
+                        . Data Anda tetap aman dan langsung bisa dipakai kembali
+                        setelah{' '}
+                        {deactivated
+                            ? 'akun perusahaan diaktifkan lagi oleh AvanaHR'
+                            : 'langganan diperpanjang'}
+                        .
                     </div>
 
                     {subscription?.package && (
@@ -187,7 +200,9 @@ export default function Locked({
                                 marginTop: 18,
                             }}
                         >
-                            Hubungi admin HR perusahaan Anda untuk perpanjangan.
+                            {deactivated
+                                ? 'Hubungi AvanaHR untuk mengaktifkan kembali akun perusahaan Anda.'
+                                : 'Hubungi admin HR perusahaan Anda untuk perpanjangan.'}
                         </div>
                     )}
                 </div>
