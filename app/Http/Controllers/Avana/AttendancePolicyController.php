@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Models\AttendancePolicy;
 use App\Models\Employee;
 use App\Models\User;
+use App\Models\WorkLocation;
 use App\Support\DeviceIntegrity;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -53,7 +55,25 @@ class AttendancePolicyController extends Controller
             'overrides' => $this->overrides($tenantId),
             'assignableEmployees' => $this->assignableEmployees($tenantId),
             'exemptEmployees' => $this->exemptEmployees($tenantId),
+            'locationsWithoutWifi' => $this->locationsWithoutWifi($tenantId),
         ]);
+    }
+
+    /**
+     * Active work locations with no active office WiFi. A refused punch only
+     * tells the employee they are not on the office WiFi, so this screen is
+     * where HR learns there is none for them to be on.
+     *
+     * @return array<int, string>
+     */
+    private function locationsWithoutWifi(int $tenantId): array
+    {
+        return WorkLocation::forTenant($tenantId)
+            ->where('status', 'active')
+            ->whereDoesntHave('wifis', fn (Builder $query) => $query->where('status', 'active'))
+            ->orderBy('name')
+            ->pluck('name')
+            ->all();
     }
 
     /**

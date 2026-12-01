@@ -19,6 +19,8 @@ const FAR_LNG = 107.6;
 const OFFICE_IP = '103.47.10.20';
 const OFFICE_BSSID = 'a4:2b:b0:12:34:56';
 
+const NOT_ON_WIFI = 'Anda tidak bisa absen karena tidak menggunakan WiFi kantor. Sambungkan HP ke WiFi kantor, lalu coba lagi. Jika sudah tersambung, hubungi HR.';
+
 beforeEach(function (): void {
     $this->seed(AvanaDemoSeeder::class);
 
@@ -118,16 +120,39 @@ it('refuses a WiFi-mode punch off the office network, even inside the radius', f
 
     ($this->clockIn)(['latitude' => OFFICE_LAT, 'longitude' => OFFICE_LNG])
         ->assertStatus(422)
-        ->assertJsonPath('message', fn (string $m): bool => str_contains($m, 'tidak terhubung ke WiFi kantor'));
+        ->assertJsonPath('message', NOT_ON_WIFI);
 });
 
-it('tells the employee when no office WiFi is registered yet', function (): void {
-    setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_WIFI);
+it('never blames the setup on the employee\'s phone, whatever WiFi is missing', function (string $mode, ?string $registered): void {
+    setLocationMode($this->employee->tenant_id, $mode);
+
+    if ($registered === 'inactive') {
+        registerOfficeWifi($this->office, ['status' => 'inactive']);
+    }
+
+    if ($registered === 'elsewhere') {
+        registerOfficeWifi(WorkLocation::create([
+            'tenant_id' => $this->employee->tenant_id,
+            'branch_id' => Branch::create(['tenant_id' => $this->employee->tenant_id, 'name' => 'Medan', 'code' => 'MDN-WIFI'])->id,
+            'name' => 'Kantor Medan',
+            'latitude' => FAR_LAT,
+            'longitude' => FAR_LNG,
+            'radius_meter' => 200,
+            'status' => 'active',
+        ]));
+    }
 
     ($this->clockIn)(['latitude' => OFFICE_LAT, 'longitude' => OFFICE_LNG], OFFICE_IP)
         ->assertStatus(422)
-        ->assertJsonPath('message', fn (string $m): bool => str_contains($m, 'belum didaftarkan'));
-});
+        ->assertJsonPath('message', NOT_ON_WIFI);
+})->with([
+    'WiFi only' => AttendancePolicy::LOCATION_MODE_WIFI,
+    'radius and WiFi' => AttendancePolicy::LOCATION_MODE_RADIUS_AND_WIFI,
+])->with([
+    'none registered' => null,
+    'registered but inactive' => 'inactive',
+    'registered at another office' => 'elsewhere',
+]);
 
 it('does not count an inactive office network', function (): void {
     setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_WIFI);
@@ -176,8 +201,10 @@ it('explains both failures under radius-or-WiFi', function (): void {
 
     ($this->clockIn)(['latitude' => FAR_LAT, 'longitude' => FAR_LNG])
         ->assertStatus(422)
-        ->assertJsonPath('message', fn (string $m): bool => str_contains($m, 'di luar area')
-            && str_contains($m, 'tidak terhubung ke WiFi kantor'));
+        ->assertJsonPath('message', fn (string $m): bool => preg_match(
+            '/\AAnda tidak bisa absen karena berada di luar area kantor \(\d+ m dari titik, radius 150 m\) dan tidak menggunakan WiFi kantor\.\z/',
+            $m,
+        ) === 1);
 });
 
 it('still requires GPS under radius-or-WiFi when the WiFi does not match', function (): void {
@@ -186,7 +213,17 @@ it('still requires GPS under radius-or-WiFi when the WiFi does not match', funct
 
     ($this->clockIn)([])
         ->assertStatus(422)
-        ->assertJsonPath('message', fn (string $m): bool => str_contains($m, 'GPS'));
+        ->assertJsonPath('message', 'Anda tidak bisa absen karena lokasi GPS tidak terdeteksi dan tidak menggunakan WiFi kantor.');
+});
+
+it('does not blame GPS under radius-or-WiFi when the office has no pin', function (): void {
+    setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI);
+    registerOfficeWifi($this->office);
+    $this->office->update(['latitude' => null, 'longitude' => null]);
+
+    ($this->clockIn)(['latitude' => OFFICE_LAT, 'longitude' => OFFICE_LNG])
+        ->assertStatus(422)
+        ->assertJsonPath('message', NOT_ON_WIFI);
 });
 
 it('requires both the radius and that office\'s WiFi under radius-and-WiFi', function (): void {
@@ -195,7 +232,7 @@ it('requires both the radius and that office\'s WiFi under radius-and-WiFi', fun
 
     ($this->clockIn)(['latitude' => OFFICE_LAT, 'longitude' => OFFICE_LNG])
         ->assertStatus(422)
-        ->assertJsonPath('message', fn (string $m): bool => str_contains($m, 'WiFi kantor'));
+        ->assertJsonPath('message', NOT_ON_WIFI);
 
     ($this->clockIn)(['latitude' => FAR_LAT, 'longitude' => FAR_LNG], OFFICE_IP)
         ->assertStatus(422)
@@ -226,7 +263,7 @@ it('does not accept another office\'s WiFi under radius-and-WiFi', function (): 
 
     ($this->clockIn)(['latitude' => OFFICE_LAT, 'longitude' => OFFICE_LNG], OFFICE_IP)
         ->assertStatus(422)
-        ->assertJsonPath('message', fn (string $m): bool => str_contains($m, 'belum didaftarkan'));
+        ->assertJsonPath('message', NOT_ON_WIFI);
 });
 
 it('skips WiFi checks entirely for WFA', function (): void {

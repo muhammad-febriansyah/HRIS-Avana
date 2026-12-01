@@ -7,6 +7,7 @@ import { SearchableSelect } from '@/components/searchable-select';
 import { AIcon, btnSave, C, card } from '@/lib/avana';
 import { ExemptPanel } from './exempt-panel';
 import type { ExemptEmployees } from './exempt-panel';
+import { MissingWifiNotice } from './missing-wifi-notice';
 
 /** Mirrors AttendancePolicy::SCOPES, loosest last. */
 const SCOPE_OPTIONS = [
@@ -115,6 +116,8 @@ interface PageProps {
     overrides: ScopeOverride[];
     assignableEmployees: AssignableEmployee[];
     exemptEmployees: ExemptEmployees;
+    /** Active work locations with no active office WiFi registered. */
+    locationsWithoutWifi: string[];
 }
 
 const POLICY_TABS = [
@@ -727,6 +730,7 @@ export default function AbsensiKebijakan({
     overrides,
     assignableEmployees,
     exemptEmployees,
+    locationsWithoutWifi,
 }: PageProps) {
     const form = useForm<Policy>({ ...policy });
     const [activeTab, setActiveTab] = useState<PolicyTabKey>('area');
@@ -987,6 +991,17 @@ export default function AbsensiKebijakan({
                                         />
                                     ))}
                                 </div>
+                                {form.data.location_mode !== 'radius' &&
+                                    form.data.attendance_scope !== 'anywhere' &&
+                                    locationsWithoutWifi.length > 0 && (
+                                        <MissingWifiNotice
+                                            locations={locationsWithoutWifi}
+                                            radiusCounts={
+                                                form.data.location_mode ===
+                                                'radius_or_wifi'
+                                            }
+                                        />
+                                    )}
                                 {form.errors.location_mode && (
                                     <div
                                         style={{
