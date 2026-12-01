@@ -11,6 +11,7 @@ use App\Models\UserDevice;
 use App\Services\LoginSecurity;
 use App\Support\MobileMenu;
 use App\Support\PrivateFile;
+use App\Support\SubscriptionStatus;
 use App\Support\TenantTheme;
 use App\Support\TenantTime;
 use Illuminate\Http\JsonResponse;
@@ -98,6 +99,12 @@ class AuthController extends Controller
             ]);
         }
 
+        if (($lock = $this->subscriptionLock($user)) !== null) {
+            auth('api')->logout();
+
+            return $lock;
+        }
+
         // The password was right, but it is not the whole answer for an account
         // that opted into a second factor. Drop the token minted a moment ago
         // and hand back a challenge instead: it opens nothing but the exchange
@@ -180,6 +187,10 @@ class AuthController extends Controller
             ], 403);
         }
 
+        if (($lock = $this->subscriptionLock($user)) !== null) {
+            return $lock;
+        }
+
         if (($deviceRejection = $this->bindDevice($user, $data)) !== null) {
             return $deviceRejection;
         }
@@ -254,6 +265,10 @@ class AuthController extends Controller
 
         Cache::forget($key);
 
+        if (($lock = $this->subscriptionLock($user)) !== null) {
+            return $lock;
+        }
+
         // Binding runs before the token is minted rather than after, so a
         // rejected device never has one to invalidate.
         if (($deviceRejection = $this->bindDevice($user, $challenge['device'])) !== null) {
@@ -300,6 +315,10 @@ class AuthController extends Controller
      */
     public function me(Request $request): JsonResponse
     {
+        if (($lock = $this->subscriptionLock($request->user())) !== null) {
+            return $lock;
+        }
+
         return response()->json(['data' => $this->userPayload($request->user())]);
     }
 
@@ -362,6 +381,10 @@ class AuthController extends Controller
             return $this->sessionEnded();
         }
 
+        if (($lock = $this->subscriptionLock($user)) !== null) {
+            return $lock;
+        }
+
         return response()->json([
             'access_token' => $token,
             'token_type' => 'Bearer',
@@ -379,6 +402,31 @@ class AuthController extends Controller
         return response()->json([
             'message' => 'Sesi telah berakhir. Silakan masuk kembali.',
         ], 401);
+    }
+
+    /**
+     * The refusal for an account whose company's term has run out, or null.
+     *
+     * Every data endpoint answers 402 by then, so letting the account in only
+     * led to an app with nothing in it. A 403 because that is the status every
+     * installed version already reads as "this session is over", and not a 401,
+     * which would make it throw away the fingerprint credential.
+     */
+    private function subscriptionLock(User $user): ?JsonResponse
+    {
+        if (! SubscriptionStatus::locks($user)) {
+            return null;
+        }
+
+        $notice = SubscriptionStatus::forTenant($user->tenant);
+
+        return response()->json([
+            'locked' => true,
+            'code' => 'subscription_expired',
+            'message' => 'Masa langganan AvanaHR perusahaan Anda berakhir pada '.($notice['end_date_label'] ?? '-')
+                .'. Hubungi admin perusahaan untuk memperpanjang.',
+            'end_date' => $notice['end_date'] ?? null,
+        ], 403);
     }
 
     /**

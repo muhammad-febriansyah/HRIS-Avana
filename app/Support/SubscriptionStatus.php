@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Subscription;
 use App\Models\Tenant;
+use App\Models\User;
 use Illuminate\Support\Carbon;
 
 /**
@@ -66,6 +67,19 @@ final class SubscriptionStatus
     public static function isExpired(Tenant $tenant): bool
     {
         return (self::forTenant($tenant)['level'] ?? null) === 'expired';
+    }
+
+    /**
+     * Whether a lapsed term shuts this account out. Super admins never are:
+     * platform staff must be able to work on a lapsed client.
+     */
+    public static function locks(User $user): bool
+    {
+        if ($user->tenant_id === null || $user->isSuperAdmin()) {
+            return false;
+        }
+
+        return $user->tenant !== null && self::isExpired($user->tenant);
     }
 
     /**

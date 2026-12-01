@@ -36,8 +36,9 @@ class EnsureSubscriptionActive
     ];
 
     /**
-     * API path suffixes that stay reachable while locked, so the mobile app can
-     * still authenticate and be told why it is stuck.
+     * API paths this gate lets through while locked. The sign-in ones are not
+     * open for that: AuthController refuses there itself, with the status and
+     * wording the mobile app turns into "you cannot sign in, and here is why".
      *
      * @var array<int, string>
      */
@@ -46,6 +47,8 @@ class EnsureSubscriptionActive
         'api/v1/onboarding-slides',
         'api/v1/pakasir/webhook',
         'api/v1/auth/login',
+        'api/v1/auth/two-factor',
+        'api/v1/auth/biometric',
         'api/v1/auth/logout',
         'api/v1/auth/refresh',
         'api/v1/auth/me',
@@ -61,17 +64,7 @@ class EnsureSubscriptionActive
     {
         $user = $request->user();
 
-        if ($user === null || $user->tenant_id === null) {
-            return $next($request);
-        }
-
-        if ($user->roles()->where('code', 'super_admin')->exists()) {
-            return $next($request);
-        }
-
-        $tenant = $user->tenant;
-
-        if ($tenant === null || ! SubscriptionStatus::isExpired($tenant)) {
+        if ($user === null || ! SubscriptionStatus::locks($user)) {
             return $next($request);
         }
 
@@ -79,7 +72,7 @@ class EnsureSubscriptionActive
             return $next($request);
         }
 
-        $notice = SubscriptionStatus::forTenant($tenant);
+        $notice = SubscriptionStatus::forTenant($user->tenant);
         $message = 'Masa langganan AvanaHR berakhir pada '.($notice['end_date_label'] ?? '-')
             .'. Perpanjang langganan untuk membuka kembali semua fitur.';
 
