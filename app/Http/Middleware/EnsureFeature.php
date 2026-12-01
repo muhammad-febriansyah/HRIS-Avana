@@ -23,7 +23,10 @@ class EnsureFeature
      */
     public function handle(Request $request, Closure $next, string $code): Response
     {
-        FeatureGate::ensure($request->user(), $code, $this->message($code));
+        // The name is only looked up for a refusal: most requests pass.
+        if (! FeatureGate::allows($request->user(), $code)) {
+            abort(403, $this->message($code));
+        }
 
         return $next($request);
     }

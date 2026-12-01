@@ -99,66 +99,89 @@ Route::prefix('v1')->group(function (): void {
             Route::get('mood', [MoodController::class, 'today']);
             Route::post('mood', [MoodController::class, 'store']);
 
+            // Every module below is gated by the feature its Menu Cepat tile or
+            // tab depends on (MobileMenu::TILE_FEATURES): switching a module off
+            // in Kelola Fitur closes the module itself, not just the tile that
+            // leads to it. These two stay open, the home screen reads them for
+            // everybody.
             Route::get('attendance/today', [AttendanceController::class, 'today']);
-            Route::get('attendance', [AttendanceController::class, 'history']);
             Route::get('work-locations', [AttendanceController::class, 'workLocations']);
-            Route::post('attendance/challenge', [AttendanceController::class, 'challenge']);
-            Route::post('attendance/clock', [AttendanceController::class, 'clock']);
+            Route::middleware('feature:attendance')->group(function (): void {
+                Route::get('attendance', [AttendanceController::class, 'history']);
+                Route::post('attendance/challenge', [AttendanceController::class, 'challenge']);
+                Route::post('attendance/clock', [AttendanceController::class, 'clock']);
+            });
             Route::get('tracking/active', [TrackingController::class, 'active'])->middleware('feature:tracking');
             Route::post('tracking/locations', [TrackingController::class, 'store'])->middleware(['feature:tracking', 'throttle:120,1']);
-            Route::get('attendance/corrections', [AttendanceCorrectionController::class, 'index']);
-            Route::post('attendance/corrections', [AttendanceCorrectionController::class, 'store']);
-            Route::get('schedule', [ScheduleController::class, 'index']);
+            Route::middleware('feature:attendance')->group(function (): void {
+                Route::get('attendance/corrections', [AttendanceCorrectionController::class, 'index']);
+                Route::post('attendance/corrections', [AttendanceCorrectionController::class, 'store']);
+                Route::get('schedule', [ScheduleController::class, 'index']);
+            });
 
-            Route::get('leave/balances', [LeaveController::class, 'balances']);
-            Route::get('leave/calendar', [LeaveController::class, 'calendar']);
-            Route::get('leave-types', [LeaveController::class, 'types']);
-            Route::get('leave-requests', [LeaveController::class, 'index']);
-            Route::post('leave-requests', [LeaveController::class, 'store']);
+            Route::middleware('feature:leave')->group(function (): void {
+                Route::get('leave/balances', [LeaveController::class, 'balances']);
+                Route::get('leave/calendar', [LeaveController::class, 'calendar']);
+                Route::get('leave-types', [LeaveController::class, 'types']);
+                Route::get('leave-requests', [LeaveController::class, 'index']);
+                Route::post('leave-requests', [LeaveController::class, 'store']);
+            });
 
             Route::get('overtime', [OvertimeController::class, 'index']);
             Route::post('overtime', [OvertimeController::class, 'store']);
-            Route::get('permissions', [PermissionController::class, 'index']);
-            Route::post('permissions', [PermissionController::class, 'store']);
+            Route::middleware('feature:leave')->group(function (): void {
+                Route::get('permissions', [PermissionController::class, 'index']);
+                Route::post('permissions', [PermissionController::class, 'store']);
+            });
             Route::get('wfh', [WfhController::class, 'index']);
             Route::post('wfh', [WfhController::class, 'store']);
-            Route::get('announcements', [AnnouncementController::class, 'index']);
-            Route::get('announcements/{announcement}', [AnnouncementController::class, 'show'])->whereNumber('announcement');
-            Route::post('announcements/{announcement}/read', [AnnouncementController::class, 'markRead'])->whereNumber('announcement');
-            Route::get('announcements/{announcement}/comments', [AnnouncementController::class, 'comments'])->whereNumber('announcement');
-            Route::post('announcements/{announcement}/comments', [AnnouncementController::class, 'storeComment'])->whereNumber('announcement');
-            Route::get('activities', [ActivityController::class, 'index']);
+            Route::middleware('feature:announcement')->group(function (): void {
+                Route::get('announcements', [AnnouncementController::class, 'index']);
+                Route::get('announcements/{announcement}', [AnnouncementController::class, 'show'])->whereNumber('announcement');
+                Route::post('announcements/{announcement}/read', [AnnouncementController::class, 'markRead'])->whereNumber('announcement');
+                Route::get('announcements/{announcement}/comments', [AnnouncementController::class, 'comments'])->whereNumber('announcement');
+                Route::post('announcements/{announcement}/comments', [AnnouncementController::class, 'storeComment'])->whereNumber('announcement');
+            });
+            Route::get('activities', [ActivityController::class, 'index'])->middleware('feature:attendance');
 
             Route::get('directory', [DirectoryController::class, 'index']);
             Route::get('directory/{employee}', [DirectoryController::class, 'show'])->whereNumber('employee');
 
-            Route::get('onboarding', [OnboardingController::class, 'onboarding']);
-            Route::patch('onboarding/tasks/{task}', [OnboardingController::class, 'toggleTask']);
-            Route::get('offboarding', [OnboardingController::class, 'offboarding']);
+            Route::get('onboarding', [OnboardingController::class, 'onboarding'])->middleware('feature:onboarding');
+            Route::patch('onboarding/tasks/{task}', [OnboardingController::class, 'toggleTask'])->middleware('feature:onboarding');
+            Route::get('offboarding', [OnboardingController::class, 'offboarding'])->middleware('feature:offboarding');
 
-            // The `:id` on these bindings is deliberate. Their models carry an
-            // opaque `public_id` that the web URLs bind on, but the phone app
-            // already in people's hands sends the primary key. Changing what
-            // the API binds on would break every installed version at once, and
-            // an app URL is not the thing that gets pasted into a chat. Move
-            // them when a release can go out alongside.
-            Route::get('payslips', [PayslipController::class, 'index']);
-            Route::get('payslips/{item:id}', [PayslipController::class, 'show']);
-            Route::get('payslips/{item:id}/pdf', [PayslipController::class, 'pdf']);
+            Route::middleware('feature:payroll')->group(function (): void {
+                // The `:id` on these bindings is deliberate. Their models carry an
+                // opaque `public_id` that the web URLs bind on, but the phone app
+                // already in people's hands sends the primary key. Changing what
+                // the API binds on would break every installed version at once, and
+                // an app URL is not the thing that gets pasted into a chat. Move
+                // them when a release can go out alongside.
+                Route::get('payslips', [PayslipController::class, 'index']);
+                Route::get('payslips/{item:id}', [PayslipController::class, 'show']);
+                Route::get('payslips/{item:id}/pdf', [PayslipController::class, 'pdf']);
 
-            Route::get('tax-forms', [TaxController::class, 'index']);
-            Route::get('tax-forms/{year}/pdf', [TaxController::class, 'pdf'])->whereNumber('year');
+                Route::get('tax-forms', [TaxController::class, 'index']);
+                Route::get('tax-forms/{year}/pdf', [TaxController::class, 'pdf'])->whereNumber('year');
+            });
 
-            Route::post('reimbursements', [ReimbursementController::class, 'store']);
-            Route::get('reimbursements', [ReimbursementController::class, 'index']);
+            Route::middleware('feature:reimbursement')->group(function (): void {
+                Route::post('reimbursements', [ReimbursementController::class, 'store']);
+                Route::get('reimbursements', [ReimbursementController::class, 'index']);
+            });
 
-            Route::get('cash-advances', [CashAdvanceController::class, 'index']);
-            Route::post('cash-advances', [CashAdvanceController::class, 'store']);
-            Route::get('cash-advances/{cashAdvance:id}', [CashAdvanceController::class, 'show']);
+            Route::middleware('feature:cash_advance')->group(function (): void {
+                Route::get('cash-advances', [CashAdvanceController::class, 'index']);
+                Route::post('cash-advances', [CashAdvanceController::class, 'store']);
+                Route::get('cash-advances/{cashAdvance:id}', [CashAdvanceController::class, 'show']);
+            });
 
-            Route::get('settlements', [SettlementController::class, 'index']);
-            Route::post('settlements', [SettlementController::class, 'store']);
-            Route::get('settlements/{settlement:id}', [SettlementController::class, 'show']);
+            Route::middleware('feature:claim')->group(function (): void {
+                Route::get('settlements', [SettlementController::class, 'index']);
+                Route::post('settlements', [SettlementController::class, 'store']);
+                Route::get('settlements/{settlement:id}', [SettlementController::class, 'show']);
+            });
 
             Route::post('security/fcm-token', [SecurityController::class, 'registerFcmToken']);
             Route::get('security/devices', [SecurityController::class, 'devices']);
@@ -178,11 +201,15 @@ Route::prefix('v1')->group(function (): void {
             Route::post('notifications/read-all', [NotificationController::class, 'markAllRead']);
             Route::post('notifications/{notification}/read', [NotificationController::class, 'markRead']);
 
-            Route::get('documents', [DocumentController::class, 'index']);
-            Route::post('documents', [DocumentController::class, 'store']);
+            Route::middleware('feature:document')->group(function (): void {
+                Route::get('documents', [DocumentController::class, 'index']);
+                Route::post('documents', [DocumentController::class, 'store']);
+            });
 
-            Route::get('sop', [SopController::class, 'index']);
-            Route::get('sop/{sop}/download', [SopController::class, 'download'])->whereNumber('sop');
+            Route::middleware('feature:sop')->group(function (): void {
+                Route::get('sop', [SopController::class, 'index']);
+                Route::get('sop/{sop}/download', [SopController::class, 'download'])->whereNumber('sop');
+            });
 
             // Social wall: feed, posting, likes, comments, leaderboard. Gated so
             // switching Ruang Kita off in Kelola Fitur closes the wall itself,
@@ -208,10 +235,12 @@ Route::prefix('v1')->group(function (): void {
                 Route::post('eotm/vote', [EotmController::class, 'vote']);
             });
 
-            Route::get('field-visits', [FieldVisitController::class, 'index']);
-            Route::post('field-visits', [FieldVisitController::class, 'store']);
-            Route::post('field-visits/{visit}/tasks/{task}/toggle', [FieldVisitController::class, 'toggleTask']);
-            Route::post('field-visits/{visit}/tasks/{task}/after', [FieldVisitController::class, 'uploadTaskAfter']);
+            Route::middleware('feature:attendance')->group(function (): void {
+                Route::get('field-visits', [FieldVisitController::class, 'index']);
+                Route::post('field-visits', [FieldVisitController::class, 'store']);
+                Route::post('field-visits/{visit}/tasks/{task}/toggle', [FieldVisitController::class, 'toggleTask']);
+                Route::post('field-visits/{visit}/tasks/{task}/after', [FieldVisitController::class, 'uploadTaskAfter']);
+            });
 
             // Project timesheets. Feature-gated inside the controller so a
             // company that does not run projects answers with a message the
@@ -241,39 +270,45 @@ Route::prefix('v1')->group(function (): void {
             // buggy build must not be able to turn its scan loop into a flood.
             Route::post('face/log', [FaceController::class, 'log'])->middleware('throttle:60,1');
 
-            // AI assistant — own-data scoped chat (single-shot JSON replies).
-            Route::get('ai', [AiAssistantController::class, 'session']);
-            Route::post('ai/chat', [AiAssistantController::class, 'chat']);
-            Route::get('ai/conversations/{conversation}', [AiAssistantController::class, 'conversation'])->whereNumber('conversation');
-            Route::delete('ai/conversations/{conversation}', [AiAssistantController::class, 'destroyConversation'])->whereNumber('conversation');
+            Route::middleware('feature:ai')->group(function (): void {
+                // AI assistant — own-data scoped chat (single-shot JSON replies).
+                Route::get('ai', [AiAssistantController::class, 'session']);
+                Route::post('ai/chat', [AiAssistantController::class, 'chat']);
+                Route::get('ai/conversations/{conversation}', [AiAssistantController::class, 'conversation'])->whereNumber('conversation');
+                Route::delete('ai/conversations/{conversation}', [AiAssistantController::class, 'destroyConversation'])->whereNumber('conversation');
+            });
 
-            // AI Recorder — the phone records, the speech provider transcribes,
-            // and the finished text is posted back here as it arrives.
-            Route::get('meetings/status', [MeetingController::class, 'status']);
-            Route::get('meetings', [MeetingController::class, 'index']);
-            Route::post('meetings', [MeetingController::class, 'store']);
-            Route::get('meetings/{meeting}', [MeetingController::class, 'show'])->whereNumber('meeting');
-            // Throttled: a grant is minted per socket open, and a loop that
-            // reconnects in a tight cycle would hammer the provider's key API.
-            Route::get('meetings/{meeting}/stt-token', [MeetingController::class, 'sttToken'])
-                ->whereNumber('meeting')
-                ->middleware('throttle:60,1');
-            Route::post('meetings/{meeting}/segments', [MeetingController::class, 'segments'])->whereNumber('meeting');
-            Route::post('meetings/{meeting}/stop', [MeetingController::class, 'stop'])->whereNumber('meeting');
-            Route::post('meetings/{meeting}/audio', [MeetingController::class, 'audio'])->whereNumber('meeting');
-            Route::post('meetings/{meeting}/reprocess', [MeetingController::class, 'reprocess'])->whereNumber('meeting');
-            Route::post('meetings/{meeting}/action-items', [MeetingController::class, 'storeActionItem'])->whereNumber('meeting');
-            Route::put('meetings/{meeting}/action-items/{actionItem}', [MeetingController::class, 'updateActionItem'])
-                ->whereNumber('meeting')
-                ->whereNumber('actionItem');
+            Route::middleware('feature:meeting_ai')->group(function (): void {
+                // AI Recorder — the phone records, the speech provider transcribes,
+                // and the finished text is posted back here as it arrives.
+                Route::get('meetings/status', [MeetingController::class, 'status']);
+                Route::get('meetings', [MeetingController::class, 'index']);
+                Route::post('meetings', [MeetingController::class, 'store']);
+                Route::get('meetings/{meeting}', [MeetingController::class, 'show'])->whereNumber('meeting');
+                // Throttled: a grant is minted per socket open, and a loop that
+                // reconnects in a tight cycle would hammer the provider's key API.
+                Route::get('meetings/{meeting}/stt-token', [MeetingController::class, 'sttToken'])
+                    ->whereNumber('meeting')
+                    ->middleware('throttle:60,1');
+                Route::post('meetings/{meeting}/segments', [MeetingController::class, 'segments'])->whereNumber('meeting');
+                Route::post('meetings/{meeting}/stop', [MeetingController::class, 'stop'])->whereNumber('meeting');
+                Route::post('meetings/{meeting}/audio', [MeetingController::class, 'audio'])->whereNumber('meeting');
+                Route::post('meetings/{meeting}/reprocess', [MeetingController::class, 'reprocess'])->whereNumber('meeting');
+                Route::post('meetings/{meeting}/action-items', [MeetingController::class, 'storeActionItem'])->whereNumber('meeting');
+                Route::put('meetings/{meeting}/action-items/{actionItem}', [MeetingController::class, 'updateActionItem'])
+                    ->whereNumber('meeting')
+                    ->whereNumber('actionItem');
+            });
 
-            Route::get('ai/tokens', [AiTokenPurchaseController::class, 'index']);
-            Route::post('ai/tokens', [AiTokenPurchaseController::class, 'store']);
-            Route::get('ai/tokens/{orderNumber}', [AiTokenPurchaseController::class, 'show']);
+            Route::middleware('feature:ai')->group(function (): void {
+                Route::get('ai/tokens', [AiTokenPurchaseController::class, 'index']);
+                Route::post('ai/tokens', [AiTokenPurchaseController::class, 'store']);
+                Route::get('ai/tokens/{orderNumber}', [AiTokenPurchaseController::class, 'show']);
+            });
         });
 
         // Finance/payroll: reimbursement disbursement (role-gated in-controller).
-        Route::prefix('finance')->group(function (): void {
+        Route::prefix('finance')->middleware('feature:reimbursement')->group(function (): void {
             Route::get('reimbursements', [FinanceController::class, 'reimbursements']);
             Route::post('reimbursements/{claim:id}/pay', [FinanceController::class, 'payReimbursement']);
         });
@@ -285,11 +320,11 @@ Route::prefix('v1')->group(function (): void {
             Route::post('approvals/bulk', [MssController::class, 'bulk']);
             Route::post('approvals/{key}/act', [MssController::class, 'act']);
             Route::get('team', [MssController::class, 'team']);
-            Route::get('attendance/recap', [MssController::class, 'teamAttendance']);
-            Route::get('attendance/recap/export', [MssController::class, 'teamAttendanceExport']);
+            Route::get('attendance/recap', [MssController::class, 'teamAttendance'])->middleware('feature:attendance');
+            Route::get('attendance/recap/export', [MssController::class, 'teamAttendanceExport'])->middleware('feature:attendance');
             Route::get('team/{employee}', [MssController::class, 'member']);
-            Route::get('shifts', [MssController::class, 'shifts']);
-            Route::post('schedule', [MssController::class, 'assignShift']);
+            Route::get('shifts', [MssController::class, 'shifts'])->middleware('feature:attendance');
+            Route::post('schedule', [MssController::class, 'assignShift'])->middleware('feature:attendance');
         });
     });
 });
