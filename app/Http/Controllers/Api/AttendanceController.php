@@ -54,9 +54,13 @@ class AttendanceController extends Controller
      */
     private const SHIFT_TAKEOVER_HOURS = 3;
 
-    private const WIFI_NOT_CONNECTED = 'Anda tidak terhubung ke WiFi kantor. Sambungkan HP ke WiFi kantor lalu coba lagi.';
-
-    private const WIFI_NOT_REGISTERED = 'WiFi kantor belum didaftarkan admin. Hubungi HR.';
+    /**
+     * One wording whether the phone is on another network or the office has no
+     * WiFi registered: the employee can only act on the first. A missing
+     * registration is told to HR on the Kebijakan Absensi screen instead, and
+     * the last sentence leads there for whoever is already on the office WiFi.
+     */
+    private const NOT_ON_OFFICE_WIFI = 'Anda tidak bisa absen karena tidak menggunakan WiFi kantor. Sambungkan HP ke WiFi kantor, lalu coba lagi. Jika sudah tersambung, hubungi HR.';
 
     public function __construct(
         private readonly FaceScanLogger $scanLogger,
@@ -914,7 +918,7 @@ class AttendanceController extends Controller
 
         return match ($mode) {
             AttendancePolicy::LOCATION_MODE_WIFI => $this->wifiOnly($locations, $bssid, $ip),
-            AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI => $this->radiusOrWifi($locations, $radius, $bssid, $ip),
+            AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI => $this->radiusOrWifi($locations, $radius, $hasGps, $bssid, $ip),
             AttendancePolicy::LOCATION_MODE_RADIUS_AND_WIFI => $this->radiusAndWifi($radius, $bssid, $ip),
             default => $this->radiusOnly($radius),
         };
@@ -958,24 +962,19 @@ class AttendanceController extends Controller
 
     /**
      * The first allowed location whose active office WiFi matches the punch's
-     * router BSSID or public IP, and whether any of them has WiFi registered.
+     * router BSSID or public IP.
      *
      * @param  Collection<int, WorkLocation>  $locations
-     * @return array{location: WorkLocation|null, configured: bool}
      */
-    private function wifiLocation(Collection $locations, ?string $bssid, ?string $ip): array
+    private function wifiLocation(Collection $locations, ?string $bssid, ?string $ip): ?WorkLocation
     {
-        $networks = WorkLocationWifi::query()
+        $match = WorkLocationWifi::query()
             ->active()
             ->whereIn('work_location_id', $locations->pluck('id')->all())
-            ->get();
+            ->get()
+            ->first(fn (WorkLocationWifi $wifi): bool => $wifi->matches($bssid, $ip));
 
-        $match = $networks->first(fn (WorkLocationWifi $wifi): bool => $wifi->matches($bssid, $ip));
-
-        return [
-            'location' => $match !== null ? $locations->firstWhere('id', $match->work_location_id) : null,
-            'configured' => $networks->isNotEmpty(),
-        ];
+        return $match !== null ? $locations->firstWhere('id', $match->work_location_id) : null;
     }
 
     /**
@@ -1001,15 +1000,13 @@ class AttendanceController extends Controller
      */
     private function wifiOnly(Collection $locations, ?string $bssid, ?string $ip): array|JsonResponse
     {
-        $wifi = $this->wifiLocation($locations, $bssid, $ip);
+        $byWifi = $this->wifiLocation($locations, $bssid, $ip);
 
-        if ($wifi['location'] !== null) {
-            return ['location' => $wifi['location'], 'verified_by' => 'wifi'];
+        if ($byWifi !== null) {
+            return ['location' => $byWifi, 'verified_by' => 'wifi'];
         }
 
-        return response()->json([
-            'message' => $wifi['configured'] ? self::WIFI_NOT_CONNECTED : self::WIFI_NOT_REGISTERED,
-        ], 422);
+        return response()->json(['message' => self::NOT_ON_OFFICE_WIFI], 422);
     }
 
     /**
@@ -1017,26 +1014,29 @@ class AttendanceController extends Controller
      * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}|null  $radius
      * @return array{location: WorkLocation, verified_by: string}|JsonResponse
      */
-    private function radiusOrWifi(Collection $locations, ?array $radius, ?string $bssid, ?string $ip): array|JsonResponse
+    private function radiusOrWifi(Collection $locations, ?array $radius, bool $hasGps, ?string $bssid, ?string $ip): array|JsonResponse
     {
-        $wifi = $this->wifiLocation($locations, $bssid, $ip);
+        $byWifi = $this->wifiLocation($locations, $bssid, $ip);
 
         if ($radius !== null && $radius['inside']) {
-            $sameOffice = $wifi['location'] !== null && $wifi['location']->is($radius['location']);
+            $sameOffice = $byWifi !== null && $byWifi->is($radius['location']);
 
             return ['location' => $radius['location'], 'verified_by' => $sameOffice ? 'radius_wifi' : 'radius'];
         }
 
-        if ($wifi['location'] !== null) {
-            return ['location' => $wifi['location'], 'verified_by' => 'wifi'];
+        if ($byWifi !== null) {
+            return ['location' => $byWifi, 'verified_by' => 'wifi'];
         }
 
-        $where = $radius !== null
-            ? $this->outsideMessage($radius)
-            : 'Lokasi GPS tidak terdeteksi.';
-
+        // With a fix but no radius, none of the offices has a pin to measure
+        // from, which leaves the WiFi as the only thing the employee can use.
         return response()->json([
-            'message' => rtrim($where, '.').' dan HP tidak terhubung ke WiFi kantor.',
+            'message' => match (true) {
+                $radius !== null => 'Anda tidak bisa absen karena berada di luar area kantor '
+                    .$this->distanceLabel($radius).' dan tidak menggunakan WiFi kantor.',
+                $hasGps => self::NOT_ON_OFFICE_WIFI,
+                default => 'Anda tidak bisa absen karena lokasi GPS tidak terdeteksi dan tidak menggunakan WiFi kantor.',
+            },
         ], 422);
     }
 
@@ -1055,12 +1055,8 @@ class AttendanceController extends Controller
             return $byRadius;
         }
 
-        $wifi = $this->wifiLocation(collect([$byRadius['location']]), $bssid, $ip);
-
-        if ($wifi['location'] === null) {
-            return response()->json([
-                'message' => $wifi['configured'] ? self::WIFI_NOT_CONNECTED : self::WIFI_NOT_REGISTERED,
-            ], 422);
+        if ($this->wifiLocation(collect([$byRadius['location']]), $bssid, $ip) === null) {
+            return response()->json(['message' => self::NOT_ON_OFFICE_WIFI], 422);
         }
 
         return ['location' => $byRadius['location'], 'verified_by' => 'radius_wifi'];
@@ -1071,7 +1067,15 @@ class AttendanceController extends Controller
      */
     private function outsideMessage(array $radius): string
     {
-        return 'Anda di luar area kantor ('.round($radius['distance']).' m dari titik, radius '.$radius['radius'].' m).';
+        return 'Anda di luar area kantor '.$this->distanceLabel($radius).'.';
+    }
+
+    /**
+     * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}  $radius
+     */
+    private function distanceLabel(array $radius): string
+    {
+        return '('.round($radius['distance']).' m dari titik, radius '.$radius['radius'].' m)';
     }
 
     /**

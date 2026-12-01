@@ -1,9 +1,12 @@
 <?php
 
 use App\Models\AttendancePolicy;
+use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Models\WorkLocation;
+use App\Models\WorkLocationWifi;
 use Database\Seeders\AvanaDemoSeeder;
 use Inertia\Testing\AssertableInertia as Assert;
 
@@ -207,4 +210,40 @@ it('forbids a plain employee from adding an exception', function (): void {
     ])->assertForbidden();
 
     expect($user->employee->fresh()->attendance_scope)->toBeNull();
+});
+
+it('lists the active work locations that have no active office WiFi', function (): void {
+    $tenantId = $this->admin->tenant_id;
+    WorkLocation::forTenant($tenantId)->update(['status' => 'inactive']);
+
+    $location = fn (string $name, array $attributes = []): WorkLocation => WorkLocation::create([
+        'tenant_id' => $tenantId,
+        'branch_id' => Branch::forTenant($tenantId)->value('id'),
+        'name' => $name,
+        'status' => 'active',
+        ...$attributes,
+    ]);
+    $wifi = fn (WorkLocation $at, string $status) => WorkLocationWifi::factory()->create([
+        'tenant_id' => $at->tenant_id,
+        'work_location_id' => $at->id,
+        'status' => $status,
+    ]);
+
+    $wifi($location('Kantor Lengkap'), 'active');
+    $wifi($location('Kantor WiFi Mati'), 'inactive');
+    $location('Kantor Baru');
+    $location('Kantor Tutup', ['status' => 'inactive']);
+
+    $other = Tenant::create(['name' => 'Lain', 'slug' => 'lain-wifi', 'status' => 'active']);
+    WorkLocation::create([
+        'tenant_id' => $other->id,
+        'branch_id' => Branch::create(['tenant_id' => $other->id, 'name' => 'Lain', 'code' => 'LN-WIFI'])->id,
+        'name' => 'Kantor Perusahaan Lain',
+        'status' => 'active',
+    ]);
+
+    actingAs($this->admin)->get('/avana/absensi/kebijakan')
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->where('locationsWithoutWifi', ['Kantor Baru', 'Kantor WiFi Mati']));
 });

@@ -69,3 +69,33 @@ it('refuses an office WiFi identified by name alone', function (): void {
 
     expect(WorkLocationWifi::count())->toBe(0);
 });
+
+it('warns HR about offices with no WiFi registered, only in the modes that use it', function (): void {
+    // Keeps the tracking scripts on every page from reporting a test run.
+    config([
+        'security.csp.enforce' => true,
+        'security.csp.directives' => [
+            'script-src' => ["'self'"],
+            'style-src' => ["'self'", "'unsafe-inline'"],
+            'connect-src' => ["'self'"],
+            'img-src' => ["'self'", 'data:'],
+            'frame-src' => ["'none'"],
+        ],
+    ]);
+
+    $page = visit('/avana/absensi/kebijakan');
+
+    $page->assertSee('Verifikasi Lokasi')
+        ->assertDontSee('WiFi kantor belum terdaftar')
+        ->click('text="WiFi kantor"')
+        ->assertSee('WiFi kantor belum terdaftar')
+        ->assertSee('Karyawan tidak bisa absen di lokasi ini sampai WiFi-nya didaftarkan.')
+        ->screenshot(filename: 'wifi-missing-notice')
+        ->click('text="Radius ATAU WiFi kantor"')
+        ->assertSee('Di lokasi ini karyawan hanya bisa absen lewat radius GPS.')
+        ->click('text="Radius DAN WiFi kantor"')
+        ->assertSee('Karyawan tidak bisa absen di lokasi ini sampai WiFi-nya didaftarkan.')
+        ->click('text="Radius GPS"')
+        ->assertDontSee('WiFi kantor belum terdaftar')
+        ->assertNoJavascriptErrors();
+});
