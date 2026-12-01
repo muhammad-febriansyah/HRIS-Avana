@@ -80,12 +80,16 @@ it('locks the mobile API with a 402 the app can read', function (): void {
         ]);
 });
 
-it('still lets the mobile app authenticate so it can show the reason', function (): void {
+it('ends the mobile session instead of opening an app with nothing in it', function (): void {
     $token = auth('api')->login($this->employee);
 
     $this->withHeader('Authorization', 'Bearer '.$token)
         ->getJson('/api/v1/auth/me')
-        ->assertOk();
+        ->assertForbidden()
+        ->assertJson([
+            'locked' => true,
+            'code' => 'subscription_expired',
+        ]);
 });
 
 it('never locks a super admin out of a lapsed client', function (): void {
