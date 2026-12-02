@@ -72,6 +72,12 @@ final class Employee extends Model
         });
     }
 
+    /** The payroll cycle this employee is paid on: their payday group's, or monthly. */
+    public function payrollCycle(): string
+    {
+        return $this->payday?->cycle ?? Payday::CYCLE_MONTHLY;
+    }
+
     /**
      * Employees paid on a payroll cycle. An employee outside any payday group,
      * or in one that never chose a cycle, is paid monthly.

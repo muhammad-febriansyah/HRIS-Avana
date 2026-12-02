@@ -5,8 +5,7 @@ namespace App\Support;
 use App\Models\Attendance;
 use App\Models\AttendancePenalty;
 use App\Models\AttendancePenaltyRule;
-use App\Models\PayrollPeriod;
-use Illuminate\Support\Collection;
+use App\Models\Payday;
 
 /**
  * Turns attendance violations into penalty rows under the tenant's late-fine
@@ -68,9 +67,8 @@ class AttendanceFines
         }
 
         $tiers = AttendancePenaltyRule::tiersFor($tenantId);
-        $lockedPeriods = PayrollPeriod::forTenant($tenantId)
-            ->where('status', 'locked')
-            ->get(['start_date', 'end_date']);
+        $lockedPeriods = LockedPayrollPeriods::forTenant($tenantId);
+        $cycles = LockedPayrollPeriods::cyclesOf($tenantId, $attendances->pluck('employee_id'));
 
         $created = 0;
         $fined = 0;
@@ -110,10 +108,11 @@ class AttendanceFines
             // An automatic fine follows the record it came from: the tier HR
             // re-priced, or the late minutes a correction changed. A fine HR
             // cancelled stays cancelled, one typed in by hand stands, and one
-            // inside a locked payroll period stays as it was paid.
+            // inside a locked payroll period of the employee's own cycle stays
+            // as it was paid.
             if ($penalty->status === self::STATUS_ACTIVE
                 && self::isAutomatic($penalty)
-                && ! self::inLockedPeriod($lockedPeriods, $date)) {
+                && ! $lockedPeriods->covers($date, $cycles[(int) $attendance->employee_id] ?? Payday::CYCLE_MONTHLY)) {
                 $penalty->update($terms);
             }
         }
@@ -159,19 +158,6 @@ class AttendanceFines
     public static function isAutomatic(AttendancePenalty $penalty): bool
     {
         return str_starts_with((string) $penalty->notes, self::AUTO_NOTE_PREFIX);
-    }
-
-    /**
-     * Whether the date falls in one of the tenant's locked payroll periods.
-     *
-     * @param  Collection<int, PayrollPeriod>  $lockedPeriods
-     */
-    private static function inLockedPeriod(Collection $lockedPeriods, string $date): bool
-    {
-        return $lockedPeriods->contains(fn (PayrollPeriod $period): bool => $period->start_date !== null
-            && $period->end_date !== null
-            && $period->start_date->toDateString() <= $date
-            && $period->end_date->toDateString() >= $date);
     }
 
     /**

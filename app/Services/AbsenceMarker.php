@@ -4,10 +4,11 @@ namespace App\Services;
 
 use App\Models\Attendance;
 use App\Models\Employee;
-use App\Models\PayrollPeriod;
+use App\Models\Payday;
 use App\Models\Shift;
 use App\Models\ShiftSchedule;
 use App\Models\Tenant;
+use App\Support\LockedPayrollPeriods;
 use App\Support\Roster;
 use App\Support\Workday;
 use Carbon\CarbonInterface;
@@ -88,22 +89,28 @@ final class AbsenceMarker
 
         $today = $now->copy()->startOfDay();
         $marked = 0;
-        $lockedPeriods = PayrollPeriod::forTenant($tenantId)
-            ->where('status', 'locked')
-            ->whereDate('end_date', '>=', $today->copy()->subDays(self::CATCH_UP_DAYS)->toDateString())
-            ->get(['start_date', 'end_date']);
+        $lockedPeriods = LockedPayrollPeriods::forTenant(
+            $tenantId,
+            $today->copy()->subDays(self::CATCH_UP_DAYS)->toDateString(),
+        );
 
         for ($daysBack = self::CATCH_UP_DAYS; $daysBack >= 0; $daysBack--) {
             $date = $today->copy()->subDays($daysBack);
+            $missing = self::missing($tenantId, $date);
 
             // A locked period's payslips are history; an Alpa written into it
             // would show on the rekap yet never reach the pay it should dock.
-            if ($lockedPeriods->contains(fn (PayrollPeriod $period): bool => $period->start_date->toDateString() <= $date->toDateString()
-                && $period->end_date->toDateString() >= $date->toDateString())) {
-                continue;
+            // Only the period of the employee's own cycle counts: a locked
+            // weekly payroll does not close a monthly employee's day.
+            if ($missing->isNotEmpty()) {
+                $cycles = LockedPayrollPeriods::cyclesOf($tenantId, $missing->pluck('id'));
+                $missing = $missing
+                    ->reject(fn (Employee $employee): bool => $lockedPeriods->covers(
+                        $date->toDateString(),
+                        $cycles[(int) $employee->id] ?? Payday::CYCLE_MONTHLY,
+                    ))
+                    ->values();
             }
-
-            $missing = self::missing($tenantId, $date);
 
             if ($missing->isEmpty()) {
                 continue;

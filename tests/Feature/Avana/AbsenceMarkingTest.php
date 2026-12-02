@@ -572,3 +572,33 @@ describe('payroll', function (): void {
             ->and($snapshot['absent_day_cuts'])->toBe([]);
     });
 });
+
+it('still marks a monthly employee on a day a locked weekly payroll covers', function (): void {
+    $zone = TenantTime::zone($this->tenant->id);
+    $this->alice->update(['payday_id' => null]);
+
+    PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id, 'code' => 'WK-LOCK', 'name' => 'Minggu terkunci', 'cycle' => 'weekly',
+        'start_date' => '2026-11-09', 'end_date' => '2026-11-11', 'status' => 'locked',
+    ]);
+
+    $this->travelTo(Carbon::parse('2026-11-12 08:00', $zone));
+    AbsenceMarker::markEnded($this->tenant->id, TenantTime::now($this->tenant->id));
+
+    expect(aliceRowOn($this, ABSENCE_WEDNESDAY)?->status)->toBe('absent');
+});
+
+it('leaves a weekly employee\'s day alone once their own week is locked', function (): void {
+    $zone = TenantTime::zone($this->tenant->id);
+    putOnWeeklyPayday($this->alice);
+
+    PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id, 'code' => 'WK-LOCK', 'name' => 'Minggu terkunci', 'cycle' => 'weekly',
+        'start_date' => '2026-11-09', 'end_date' => '2026-11-11', 'status' => 'locked',
+    ]);
+
+    $this->travelTo(Carbon::parse('2026-11-12 08:00', $zone));
+    AbsenceMarker::markEnded($this->tenant->id, TenantTime::now($this->tenant->id));
+
+    expect(aliceRowOn($this, ABSENCE_WEDNESDAY))->toBeNull();
+});
