@@ -634,7 +634,7 @@ class SalaryMasterController extends Controller
             'day_divisor' => ['nullable', 'integer', 'min:1', 'max:31'],
             'day_calc_method' => ['nullable', Rule::in(['absen', 'hari_kerja', 'hari_kalender', 'formula'])],
             'day_calc_method_id' => ['nullable', 'integer', Rule::exists('day_calc_methods', 'id')->where('tenant_id', $tenantId)],
-            'overtime_calc_method' => ['nullable', Rule::in(['reguler', 'flat'])],
+            'overtime_calc_method' => ['nullable', Rule::in(SalaryMaster::OVERTIME_METHODS)],
             'overtime_start_day' => $day,
             'overtime_end_day' => $day,
             'overtime_period' => $period,

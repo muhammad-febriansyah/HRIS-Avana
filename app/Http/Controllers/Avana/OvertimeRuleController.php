@@ -3,23 +3,30 @@
 namespace App\Http\Controllers\Avana;
 
 use App\Http\Controllers\Controller;
+use App\Imports\OvertimeBandRowsImport;
 use App\Models\Employee;
 use App\Models\EmployeeSalaryComponent;
 use App\Models\OvertimePolicy;
 use App\Models\OvertimeRate;
+use App\Models\OvertimeSalaryBand;
 use App\Models\PayrollComponent;
+use App\Models\SalaryMaster;
 use App\Models\SalaryMasterComponent;
 use App\Models\User;
 use App\Support\BasicWageComponent;
 use App\Support\FeatureGate;
+use App\Support\OvertimeBandSheet;
 use App\Support\OvertimeRules;
 use App\Support\SalaryCompliance;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
+use Maatwebsite\Excel\Facades\Excel;
+use PhpOffice\PhpSpreadsheet\Exception as SpreadsheetException;
 
 /**
  * "Setup Lembur": the rules behind the overtime line on a payslip.
@@ -74,7 +81,96 @@ class OvertimeRuleController extends Controller
             'dayTypes' => OvertimeRules::dayTypeOptions(),
             'basis' => $this->basisComponents($tenantId),
             'example' => $this->workedExample($tenantId, $policy),
+            'salaryBands' => OvertimeSalaryBand::forTenant($tenantId)
+                ->orderBy('min_basic')
+                ->get()
+                ->map(fn (OvertimeSalaryBand $band): array => [
+                    'id' => $band->id,
+                    'min_basic' => (float) $band->min_basic,
+                    'hourly_rate' => (float) $band->hourly_rate,
+                ])
+                ->values(),
+            // Which Master Gaji read the table, so HR sees it is in use.
+            'bandMasters' => SalaryMaster::forTenant($tenantId)
+                ->where('overtime_calc_method', SalaryMaster::OVERTIME_SALARY_BAND)
+                ->orderBy('code')
+                ->pluck('code')
+                ->values(),
         ]);
+    }
+
+    /**
+     * Add or re-price one row of the "tabel golongan gaji": overtime pays
+     * `hourly_rate` per hour from a basic wage of `min_basic` upward.
+     */
+    public function storeBand(Request $request): RedirectResponse
+    {
+        $this->ensureCan($request, 'update');
+
+        $data = $request->validate([
+            'min_basic' => ['required', 'numeric', 'min:100000'],
+            'hourly_rate' => ['required', 'numeric', 'gt:0'],
+        ], [
+            'min_basic.min' => 'Tulis gaji pokok dalam rupiah penuh (contoh 3000000).',
+        ]);
+
+        OvertimeSalaryBand::updateOrCreate(
+            ['tenant_id' => (int) $request->user()->tenant_id, 'min_basic' => $data['min_basic']],
+            ['hourly_rate' => $data['hourly_rate']],
+        );
+
+        return back()->with('success', 'Golongan tarif lembur disimpan');
+    }
+
+    public function destroyBand(Request $request, OvertimeSalaryBand $band): RedirectResponse
+    {
+        $this->ensureCan($request, 'archive');
+        abort_if((int) $band->tenant_id !== (int) $request->user()->tenant_id, 404);
+
+        $band->delete();
+
+        return back()->with('success', 'Golongan tarif lembur dihapus');
+    }
+
+    /**
+     * Replace the whole table with the one in an uploaded workbook — the
+     * client's own "Tarif Lembur" recap reads as it is. Nothing is changed
+     * unless every row is usable.
+     */
+    public function importBands(Request $request): RedirectResponse
+    {
+        $this->ensureCan($request, 'update');
+
+        $request->validate([
+            'file' => ['required', 'file', 'mimes:xlsx,xls,csv,txt', 'max:4096'],
+        ], [
+            'file.required' => 'Pilih berkas tarif lembur dulu.',
+            'file.mimes' => 'Unggah berkas .xlsx, .xls atau .csv.',
+            'file.max' => 'Ukuran berkas maksimal 4 MB.',
+        ]);
+
+        try {
+            $sheets = Excel::toArray(new OvertimeBandRowsImport, $request->file('file'));
+        } catch (SpreadsheetException $exception) {
+            report($exception);
+
+            throw ValidationException::withMessages([
+                'file' => 'Berkas tidak bisa dibaca. Simpan ulang sebagai .xlsx lalu coba lagi.',
+            ]);
+        }
+
+        $bands = OvertimeBandSheet::parse($sheets);
+        $tenantId = (int) $request->user()->tenant_id;
+
+        DB::transaction(function () use ($tenantId, $bands): void {
+            OvertimeSalaryBand::forTenant($tenantId)->delete();
+
+            foreach ($bands as $band) {
+                OvertimeSalaryBand::create([...$band, 'tenant_id' => $tenantId]);
+            }
+        });
+
+        return back()->with('success', count($bands).' golongan tarif lembur diimpor');
     }
 
     /**
