@@ -6,6 +6,7 @@ use App\Exceptions\Pph21ConfigurationException;
 use App\Exports\PayrollTransferExport;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Avana\PayrollPeriodResource;
+use App\Jobs\RunPayrollJob;
 use App\Models\Attendance;
 use App\Models\AttendancePenalty;
 use App\Models\AuditLog;
@@ -75,6 +76,9 @@ class PayrollController extends Controller
      * @var array<int, string>
      */
     private const CYCLES = ['monthly', 'weekly', 'biweekly'];
+
+    /** Employees computed per committed chunk of a payroll run. */
+    private const RUN_CHUNK = 50;
 
     /**
      * Company-paid premiums that are the employee's income for PPh 21.
@@ -266,6 +270,15 @@ class PayrollController extends Controller
                 ->map(fn (Employee $employee): array => ['id' => $employee->id, 'name' => $employee->full_name])
                 ->all(),
             'stale_run' => $this->runIsStale($tenantId, $selectedRun),
+            // A queued run in progress, or one whose job died: the screen polls
+            // the first and explains the second.
+            'calculation' => $selectedRun !== null && in_array($selectedRun->status, [PayrollRun::STATUS_CALCULATING, PayrollRun::STATUS_FAILED], true) ? [
+                'status' => $selectedRun->status,
+                'done' => (int) $selectedRun->progress_done,
+                'total' => (int) $selectedRun->progress_total,
+                'stalled' => $selectedRun->status === PayrollRun::STATUS_CALCULATING && ! $selectedRun->isCalculating(),
+                'failure_message' => $selectedRun->failure_message,
+            ] : null,
             'pending_attendance_cut_off' => $selectedRun !== null
                 ? $this->deferredAttendanceCutOff($selectedRun, $tenantId)
                 : null,
@@ -843,7 +856,9 @@ class PayrollController extends Controller
             'payroll_period_id' => ['nullable', 'integer', Rule::exists('payroll_periods', 'id')->where('tenant_id', $tenantId)],
         ]);
 
-        [$period, $run, $employees, $totals] = DB::transaction(function () use ($tenantId, $data, $request): array {
+        $actorId = (int) $request->user()->id;
+
+        [$run, $employeeIds, $queued] = DB::transaction(function () use ($tenantId, $data, $request, $actorId): array {
             $period = $this->targetPeriodFor($request, $tenantId, true);
 
             abort_if($period === null, 404);
@@ -884,8 +899,16 @@ class PayrollController extends Controller
                 ]);
             }
 
+            $this->refuseWhileCalculating($run);
+
+            // "Calculating" until the figures are all written: a run that dies
+            // half-way must not look finished, and nothing may approve it.
             $run->fill([
-                'status' => 'calculated',
+                'status' => PayrollRun::STATUS_CALCULATING,
+                'progress_total' => null,
+                'progress_done' => null,
+                'calculation_started_at' => now(),
+                'failure_message' => null,
                 'computed_at' => now(),
                 'source' => PayrollRun::SOURCE_ENGINE,
                 'reconciliation' => null,
@@ -908,36 +931,86 @@ class PayrollController extends Controller
             $employeeIds = $employees->pluck('id')->all();
             $run->items()->whereNotIn('employee_id', $employeeIds)->delete();
 
-            // Rule-based incentives flagged "hitung otomatis saat payroll" (a
-            // meal allowance tiered by on-time days) are worked out here, over
-            // the same attendance the payslips are about to read.
-            $this->incentiveCalculator->calculateForPayroll($tenantId, $period, $employeeIds, (int) $request->user()->id);
+            // A large payroll is computed by a queued job, so the request does
+            // not time out half-way through a thousand payslips. A small one
+            // stays here and shows its figures at once.
+            if (count($employeeIds) > (int) config('payroll.queue_threshold', 150)) {
+                $run->update(['progress_total' => count($employeeIds), 'progress_done' => 0]);
 
-            $totals = ['gross' => 0.0, 'deduction' => 0.0, 'tax' => 0.0, 'net' => 0.0, 'count' => 0];
-
-            foreach ($employees as $employee) {
-                $pay = $this->writeRunItem($run, $employee, $period, $tenantId);
-
-                $totals['gross'] += $pay['gross'];
-                $totals['deduction'] += $pay['deduction'];
-                $totals['tax'] += $pay['pph21'];
-                $totals['net'] += $pay['net'];
-                $totals['count']++;
+                return [$run, $employeeIds, true];
             }
 
-            $run->update([
-                'total_gross' => $totals['gross'],
-                'total_deduction' => $totals['deduction'],
-                'total_tax' => $totals['tax'],
-                'total_net' => $totals['net'],
-                'employee_count' => $totals['count'],
-                'status' => 'calculated',
-            ]);
+            $this->computeRun($run, $period, $employeeIds, $actorId);
 
-            return [$period, $run, $employees, $totals];
+            return [$run, $employeeIds, false];
         });
 
+        if ($queued) {
+            RunPayrollJob::dispatch($run->id, $employeeIds, $actorId);
+
+            return back()->with('success', sprintf(
+                'Payroll %d karyawan sedang dihitung di latar belakang. Halaman ini memperbarui progresnya sendiri.',
+                count($employeeIds),
+            ));
+        }
+
         return back()->with('success', 'Payroll dihitung');
+    }
+
+    /**
+     * Work a prepared run's employees through the salary engine and total it.
+     *
+     * Called inside the request for a small payroll and by {@see RunPayrollJob}
+     * for a large one. Each chunk of employees commits on its own and records
+     * its progress, so a job that dies leaves behind a run marked failed with
+     * the payslips it had reached, never one that looks finished.
+     *
+     * @param  list<int>  $employeeIds
+     */
+    public function computeRun(PayrollRun $run, PayrollPeriod $period, array $employeeIds, int $actorId): void
+    {
+        $tenantId = (int) $run->tenant_id;
+
+        // Rule-based incentives flagged "hitung otomatis saat payroll" (a
+        // meal allowance tiered by on-time days) are worked out first, over
+        // the same attendance the payslips are about to read.
+        $this->incentiveCalculator->calculateForPayroll($tenantId, $period, $employeeIds, $actorId);
+
+        $done = 0;
+
+        foreach (array_chunk($employeeIds, self::RUN_CHUNK) as $chunk) {
+            DB::transaction(function () use ($run, $period, $tenantId, $chunk): void {
+                $employees = Employee::forTenant($tenantId)->whereIn('id', $chunk)->get();
+
+                foreach ($employees as $employee) {
+                    $this->writeRunItem($run, $employee, $period, $tenantId);
+                }
+            });
+
+            $done += count($chunk);
+
+            // Straight to the table: progress is bookkeeping, not a change
+            // anybody needs an audit row for, once per chunk.
+            PayrollRun::whereKey($run->id)->update(['progress_done' => $done]);
+        }
+
+        $this->refreshRunTotals($run->refresh(), $actorId);
+    }
+
+    /**
+     * Refuse to start anything on a run a job is still computing.
+     */
+    private function refuseWhileCalculating(PayrollRun $run): void
+    {
+        if ($run->exists && $run->isCalculating()) {
+            throw ValidationException::withMessages([
+                'payroll' => sprintf(
+                    'Payroll periode ini sedang dihitung (%d dari %d karyawan). Tunggu sampai selesai.',
+                    (int) $run->progress_done,
+                    (int) $run->progress_total,
+                ),
+            ]);
+        }
     }
 
     /**
@@ -1000,6 +1073,8 @@ class PayrollController extends Controller
                     'payroll' => 'Periode ini memakai payroll hasil impor — menghitung ulang akan menimpa angka yang diunggah.',
                 ]);
             }
+
+            $this->refuseWhileCalculating($run);
 
             // Only people this period is allowed to pay, so a targeted rerun
             // cannot slip in somebody who joined after it closed or left before
@@ -1905,6 +1980,8 @@ class PayrollController extends Controller
                 throw ValidationException::withMessages(['payroll' => 'Payroll sudah dikunci.']);
             }
 
+            $this->refuseWhileCalculating($run);
+
             if (! in_array($run->status, ['calculated', 'approved'], true)) {
                 throw ValidationException::withMessages(['payroll' => 'Hitung payroll terlebih dahulu.']);
             }
@@ -1995,6 +2072,8 @@ class PayrollController extends Controller
             if ($run->status === 'locked') {
                 throw ValidationException::withMessages(['payroll' => 'Payroll sudah dikunci, tidak bisa ditolak.']);
             }
+
+            $this->refuseWhileCalculating($run);
 
             if (! in_array($run->status, ['calculated', 'approved'], true)) {
                 throw ValidationException::withMessages(['payroll' => 'Hitung payroll terlebih dahulu.']);

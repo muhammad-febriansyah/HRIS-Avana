@@ -515,6 +515,12 @@ final class PayrollImportController extends Controller
             // derived from salaries, attendance and approvals with numbers from
             // a file, under the same run id. The two flows do not mix silently:
             // recompute or discard the engine run first.
+            if ($run->exists && $run->isCalculating()) {
+                throw ValidationException::withMessages([
+                    'file' => 'Payroll periode ini sedang dihitung sistem. Tunggu sampai selesai sebelum mengimpor.',
+                ]);
+            }
+
             if ($run->exists && $run->source !== PayrollRun::SOURCE_IMPORT && $run->items()->exists()) {
                 throw ValidationException::withMessages([
                     'file' => 'Periode ini sudah punya hasil perhitungan sistem. Impor payroll tidak boleh menimpanya — jalankan periode baru atau kosongkan hasil perhitungan lebih dulu.',

@@ -19,6 +19,8 @@ final class PayrollPeriodResource extends JsonResource
      */
     public const STATUS_LABELS = [
         'draft' => 'Draft',
+        'calculating' => 'Sedang dihitung',
+        'failed' => 'Gagal dihitung',
         'calculated' => 'Dihitung',
         'approved' => 'Disetujui',
         'locked' => 'Terkunci',
