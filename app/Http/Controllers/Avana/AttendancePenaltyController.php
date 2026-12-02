@@ -77,7 +77,7 @@ class AttendancePenaltyController extends Controller
                 ],
             ],
             'employees' => $this->employeeOptions($tenantId),
-            'rules' => AttendancePenaltyRule::tiersFor($tenantId)
+            'rules' => ($tiers = AttendancePenaltyRule::tiersFor($tenantId))
                 ->map(fn (AttendancePenaltyRule $rule): array => [
                     'id' => $rule->id,
                     'min_minutes' => $rule->min_minutes,
@@ -87,6 +87,7 @@ class AttendancePenaltyController extends Controller
                     'is_active' => $rule->is_active,
                 ])
                 ->all(),
+            'rule_gaps' => AttendancePenaltyRule::gaps($tiers),
             'filters' => $request->only(['search', 'violation_type', 'per_page']),
         ]);
     }

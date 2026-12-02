@@ -63,6 +63,8 @@ export interface SanksiIndexProps {
     };
     employees: EmployeeOption[];
     rules: PenaltyRule[];
+    /** Late minutes no tier covers, e.g. the 31st minute between 11–30 and 31–59. */
+    rule_gaps: { from: number; to: number }[];
     filters: SanksiFilters;
 }
 

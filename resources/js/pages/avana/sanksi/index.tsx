@@ -32,6 +32,7 @@ import type { FlashProps, PenaltyRow, SanksiIndexProps } from './types';
 export default function SanksiIndex({
     penalties,
     rules,
+    rule_gaps,
     filters,
 }: SanksiIndexProps) {
     const { flash } = usePage<FlashProps>().props;
@@ -183,7 +184,7 @@ export default function SanksiIndex({
                     </div>
                 </div>
 
-                <RuleCard rules={rules} />
+                <RuleCard rules={rules} gaps={rule_gaps} />
 
                 {/* Table card */}
                 <div

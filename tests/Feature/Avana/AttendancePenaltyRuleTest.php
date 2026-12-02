@@ -276,3 +276,31 @@ it('leaves fines inside a locked payroll period as they were paid', function ():
     expect((float) AttendancePenalty::forTenant($this->tenant->id)->where('employee_id', $this->employee->id)->value('amount'))
         ->toBe(20000.0);
 });
+
+it('warns about late minutes that fall between two tiers', function (): void {
+    // Written the inclusive way: 11–30 then 31–59 leaves the 31st minute out.
+    foreach ([[11, 30, 20_000], [31, 59, 50_000]] as [$min, $max, $amount]) {
+        AttendancePenaltyRule::create([
+            'tenant_id' => $this->tenant->id, 'violation_type' => 'late',
+            'min_minutes' => $min, 'max_minutes' => $max,
+            'penalty_type' => 'deduction', 'amount' => $amount, 'is_active' => true,
+        ]);
+    }
+
+    $tiers = AttendancePenaltyRule::tiersFor($this->tenant->id);
+
+    expect(AttendancePenaltyRule::match($tiers, 31))->toBeNull()
+        ->and(AttendancePenaltyRule::gaps($tiers))->toBe([['from' => 31, 'to' => 31]]);
+
+    actingAs($this->admin)
+        ->get(route('avana.sanksi'))
+        ->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('rule_gaps', [['from' => 31, 'to' => 31]]));
+});
+
+it('reports no gap for tiers that meet', function (): void {
+    seedLateTiers($this->tenant->id);
+
+    expect(AttendancePenaltyRule::gaps(AttendancePenaltyRule::tiersFor($this->tenant->id)))->toBe([]);
+});
