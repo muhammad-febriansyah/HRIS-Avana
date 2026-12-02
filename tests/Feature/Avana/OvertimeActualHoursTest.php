@@ -147,6 +147,28 @@ it('caps payment at the approved hours when the employee stayed longer', functio
         ->and((float) $earnings->firstWhere('name', 'Tunjangan Transport')['amount'])->toBe(90_000.0);
 });
 
+it('does not make the run stale when payroll re-reads overtime for a slip preview', function (): void {
+    payPerOvertimeHour($this);
+    $overtime = filedOvertime($this, 3);
+    seedOvertimeAttendance($overtime, 3);
+
+    overtimeItem($this);
+    $stampedAt = $overtime->fresh()->updated_at;
+
+    // The payroll page's live slip preview verifies the same records later on.
+    $this->travel(2)->minutes();
+    app(OvertimePayableHours::class)->verify($this->tenant->id, $this->employee->id, OvertimeRequest::whereKey($overtime->id)->get());
+
+    expect($overtime->fresh()->updated_at->equalTo($stampedAt))->toBeTrue();
+
+    // So the run can still be signed off without a pointless recalculation.
+    actingAs($this->admin)
+        ->post(route('avana.payroll.approve'), ['payroll_period_id' => $this->period->id])
+        ->assertSessionHasNoErrors();
+
+    expect(PayrollRun::forTenant($this->tenant->id)->where('payroll_period_id', $this->period->id)->latest('id')->value('status'))->toBe('approved');
+});
+
 it('picks up an attendance correction on the next run, before the period is locked', function (): void {
     payPerOvertimeHour($this);
     $overtime = filedOvertime($this, 5);

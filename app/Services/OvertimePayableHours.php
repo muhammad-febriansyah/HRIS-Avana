@@ -86,7 +86,11 @@ final class OvertimePayableHours
 
             // saveQuietly: this is payroll reading attendance, not somebody
             // editing the request — it must not look like an approval change.
-            $record->saveQuietly();
+            // Nor may it move updated_at: payroll treats a newer overtime
+            // request as an input changed after the run, and the payroll
+            // page's live slip preview verifies too, so merely opening a slip
+            // with overtime left the run "stale" and impossible to approve.
+            OvertimeRequest::withoutTimestamps(fn () => $record->saveQuietly());
         }
 
         return $records;
