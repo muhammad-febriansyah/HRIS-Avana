@@ -3,6 +3,7 @@
 use App\Models\AuditLog;
 use App\Models\Employee;
 use App\Models\Loan;
+use App\Models\PayrollComponent;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
 use App\Models\User;
@@ -245,6 +246,11 @@ it('reverses a loan installment advance when unlocking', function (): void {
         'purpose' => 'Uji unlock',
         'status' => 'approved',
     ]);
+
+    // Paid enough this month for the instalment to come off.
+    $basic = PayrollComponent::forTenant($this->tenantId)->where('code', 'BASIC')->firstOrFail();
+    $basic->update(['calc_basis' => 'fixed']);
+    giveMasterComponent($employee, $basic, 5_000_000);
 
     // Recompute so the new loan is picked up into the run snapshot, then finalize.
     actingAs($this->hrAdmin)->post(route('avana.payroll.run'))->assertSessionHas('success');

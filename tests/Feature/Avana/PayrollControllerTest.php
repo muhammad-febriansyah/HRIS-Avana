@@ -519,6 +519,11 @@ it('applies the late-fine table to everyone at run time, no manual generate', fu
         'late_minutes' => 20,
     ]);
 
+    // Paid enough this month for the fine to come off in full.
+    $basic = PayrollComponent::forTenant($this->tenant->id)->where('code', 'BASIC')->firstOrFail();
+    $basic->update(['calc_basis' => 'fixed']);
+    giveMasterComponent($employee, $basic, 5_000_000);
+
     // No "Buat dari Absensi" click — the run itself must fine the lateness.
     actingAs($this->admin)->post('spec-avana/payroll/run')->assertSessionHas('success');
 

@@ -99,6 +99,11 @@ it('posts a negative difference as a deduction', function (): void {
         'status' => 'approved',
     ]);
 
+    // Paid enough this month to take the clawback in full.
+    $basic = PayrollComponent::forTenant($this->tenant->id)->where('code', 'BASIC')->firstOrFail();
+    $basic->update(['calc_basis' => 'fixed']);
+    giveMasterComponent($this->employee, $basic, 5_500_000);
+
     [, $deductions] = rapelRun($this);
     $line = $deductions->firstWhere('name', 'Rapel: Kelebihan Bayar');
 

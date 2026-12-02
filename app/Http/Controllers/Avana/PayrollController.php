@@ -1164,6 +1164,7 @@ class PayrollController extends Controller
                     'salary_master_id' => $pay['salary_master_id'],
                     'proration_factor' => $pay['proration_factor'],
                     'loan_ids' => $pay['loan_ids'],
+                    'uncollected_deductions' => $pay['uncollected_deductions'],
                     'gross' => $pay['gross'],
                     'deduction' => $pay['deduction'],
                     'bpjs' => $pay['bpjs_snapshot'],
@@ -2643,6 +2644,14 @@ class PayrollController extends Controller
      */
     private function explainDeduction(array $row, array $pay, Employee $employee, int $tenantId): ?string
     {
+        // Part of the line the pay could not cover: say so, after the usual reason.
+        if ((float) ($row['uncollected'] ?? 0) > 0) {
+            $reason = $this->explainDeduction(array_diff_key($row, ['uncollected' => true]), $pay, $employee, $tenantId);
+
+            return trim(($reason ?? '').' Rp '.number_format((float) $row['uncollected'], 0, ',', '.')
+                .' tidak dipotong bulan ini karena gaji tidak mencukupi.');
+        }
+
         if (str_starts_with($row['name'], 'Pengembalian PPh 21')) {
             return $this->explainTaxRefund($row, $pay);
         }
@@ -3423,11 +3432,11 @@ class PayrollController extends Controller
             : $this->computePph21($employee, $tenantId, $taxableGross, $period);
 
         foreach ($this->bpjsEmployeeLines($bpjs) as $bpjsLine) {
-            $deductions[] = $bpjsLine;
+            $deductions[] = $bpjsLine + ['statutory' => true];
         }
 
         if ($pph21['amount'] > 0) {
-            $deductions[] = ['name' => 'PPh 21', 'amount' => $pph21['amount']];
+            $deductions[] = ['name' => 'PPh 21', 'amount' => $pph21['amount'], 'statutory' => true];
         } elseif ($pph21['amount'] < 0) {
             // A negative balance is over-withholding handed back: a deduction
             // line with a negative amount, so the payslip shows the refund
@@ -3435,8 +3444,12 @@ class PayrollController extends Controller
             $deductions[] = [
                 'name' => 'Pengembalian PPh 21 (lebih potong)',
                 'amount' => $pph21['amount'],
+                'statutory' => true,
             ];
         }
+
+        ['deductions' => $deductions, 'loan_ids' => $loanIds, 'uncollected' => $uncollected]
+            = $this->capDeductionsAtGross($deductions, $gross, $loanIds);
 
         $deduction = (float) array_sum(array_column($deductions, 'amount'));
 
@@ -3447,12 +3460,14 @@ class PayrollController extends Controller
             ),
             'deductions' => array_map(
                 static function (array $row): array {
-                    unset($row['per_month']);
+                    unset($row['per_month'], $row['statutory']);
 
                     return $row;
                 },
                 $deductions,
             ),
+            // Deductions the pay could not cover this month, by line.
+            'uncollected_deductions' => $uncollected,
             'gross' => $gross,
             'deduction' => $deduction,
             'net' => $gross - $deduction,
@@ -3575,6 +3590,61 @@ class PayrollController extends Controller
      *
      * @return \Illuminate\Database\Eloquent\Collection<int, Employee>
      */
+    /**
+     * Keep the take-home pay from going below zero.
+     *
+     * A month with little or no pay (unpaid leave, a late join, no salary set
+     * up yet) can carry more deductions than earnings: a late fine on a zero
+     * salary left a payslip of minus Rp20.000, which no bank transfer can pay.
+     * The shortfall is taken off the deductions that can wait, latest first:
+     * fines, then recurring and component cuts. A loan instalment is never
+     * split, so it is skipped whole and its loan stays unadvanced — the
+     * instalment falls due again next month. BPJS and PPh 21 are never
+     * reduced: they are reported and remitted on their own totals.
+     *
+     * @param  list<array<string, mixed>>  $deductions
+     * @param  list<int>  $loanIds
+     * @return array{deductions: list<array<string, mixed>>, loan_ids: list<int>, uncollected: list<array{name: string, amount: float}>}
+     */
+    private function capDeductionsAtGross(array $deductions, float $gross, array $loanIds): array
+    {
+        $shortfall = round((float) array_sum(array_column($deductions, 'amount')) - $gross, 2);
+
+        if ($shortfall <= 0) {
+            return ['deductions' => $deductions, 'loan_ids' => $loanIds, 'uncollected' => []];
+        }
+
+        $uncollected = [];
+
+        for ($index = count($deductions) - 1; $index >= 0 && $shortfall > 0; $index--) {
+            $line = $deductions[$index];
+            $amount = (float) $line['amount'];
+
+            if (($line['statutory'] ?? false) || $amount <= 0) {
+                continue;
+            }
+
+            $loanId = $line['loan_id'] ?? null;
+            $forgone = $loanId !== null ? $amount : min($amount, $shortfall);
+
+            if ($loanId !== null) {
+                $loanIds = array_values(array_filter($loanIds, fn (int $id): bool => $id !== (int) $loanId));
+            }
+
+            $deductions[$index]['amount'] = round($amount - $forgone, 2);
+            $deductions[$index]['uncollected'] = $forgone;
+            $uncollected[] = ['name' => (string) $line['name'], 'amount' => $forgone];
+            $shortfall = round($shortfall - $forgone, 2);
+        }
+
+        $deductions = array_values(array_filter(
+            $deductions,
+            static fn (array $line): bool => (float) $line['amount'] !== 0.0 || ! isset($line['uncollected']),
+        ));
+
+        return ['deductions' => $deductions, 'loan_ids' => $loanIds, 'uncollected' => array_reverse($uncollected)];
+    }
+
     private function payableEmployees(int $tenantId, PayrollPeriod $period): \Illuminate\Database\Eloquent\Collection
     {
         $start = $period->start_date?->toDateString();
