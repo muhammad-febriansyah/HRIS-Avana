@@ -20,6 +20,7 @@ import type {
     IncentiveCalculationRow,
     IncentiveSchemeRow,
     PeriodOption,
+    UnscheduledWarning,
 } from './types';
 
 type SchemeFormData = {
@@ -32,6 +33,7 @@ type SchemeFormData = {
     rounding: string;
     rounding_unit: string;
     prorate_partial_period: boolean;
+    auto_on_payroll: boolean;
     status: string;
     notes: string;
 };
@@ -44,6 +46,8 @@ interface Props {
     employees: EmployeeOption[];
     components: ComponentOption[];
     assignments: IncentiveAssignmentRow[];
+    auto_bases: IncentiveBasis[];
+    unscheduled: UnscheduledWarning[];
     flash?: { success?: string; warning?: string };
 }
 
@@ -111,6 +115,8 @@ export default function InsentifIndex({
     employees,
     components,
     assignments,
+    auto_bases,
+    unscheduled,
     flash,
 }: Props) {
     const [tab, setTab] = useState<(typeof TABS)[number]['id']>('skema');
@@ -132,6 +138,7 @@ export default function InsentifIndex({
         rounding: 'none',
         rounding_unit: '1',
         prorate_partial_period: false,
+        auto_on_payroll: false,
         status: 'active',
         notes: '',
     });
@@ -233,6 +240,7 @@ export default function InsentifIndex({
                 {tab === 'skema' && (
                     <SchemeTab
                         schemes={schemes}
+                        autoBases={auto_bases}
                         components={components}
                         form={schemeForm}
                         onSubmit={submitScheme}
@@ -253,6 +261,7 @@ export default function InsentifIndex({
                         periods={periods}
                         selectedPeriodId={selected_period_id}
                         calculations={calculations}
+                        unscheduled={unscheduled}
                         selected={selected}
                         onToggle={toggleRow}
                         onAct={act}
@@ -266,11 +275,13 @@ export default function InsentifIndex({
 /** Scheme list plus the create form and each scheme's rule bands. */
 function SchemeTab({
     schemes,
+    autoBases,
     components,
     form,
     onSubmit,
 }: {
     schemes: IncentiveSchemeRow[];
+    autoBases: IncentiveBasis[];
     components: ComponentOption[];
     form: ReturnType<typeof useForm<SchemeFormData>>;
     onSubmit: () => void;
@@ -293,7 +304,8 @@ function SchemeTab({
                 <div
                     style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(190px, 1fr))',
+                        gridTemplateColumns:
+                            'repeat(auto-fit, minmax(190px, 1fr))',
                         gap: 12,
                     }}
                 >
@@ -324,18 +336,28 @@ function SchemeTab({
                         <select
                             style={input}
                             value={form.data.basis}
-                            onChange={(event) =>
-                                form.setData(
-                                    'basis',
-                                    event.target.value as IncentiveBasis,
-                                )
-                            }
+                            onChange={(event) => {
+                                const basis = event.target
+                                    .value as IncentiveBasis;
+
+                                form.setData((data) => ({
+                                    ...data,
+                                    basis,
+                                    // A typed-in figure cannot be worked out by
+                                    // the run, so the switch goes off with it.
+                                    auto_on_payroll:
+                                        data.auto_on_payroll &&
+                                        autoBases.includes(basis),
+                                }));
+                            }}
                         >
-                            {Object.entries(BASIS_LABELS).map(([value, text]) => (
-                                <option key={value} value={value}>
-                                    {text}
-                                </option>
-                            ))}
+                            {Object.entries(BASIS_LABELS).map(
+                                ([value, text]) => (
+                                    <option key={value} value={value}>
+                                        {text}
+                                    </option>
+                                ),
+                            )}
                         </select>
                     </div>
                     <div>
@@ -409,7 +431,10 @@ function SchemeTab({
                             style={input}
                             value={form.data.rounding_unit}
                             onChange={(event) =>
-                                form.setData('rounding_unit', event.target.value)
+                                form.setData(
+                                    'rounding_unit',
+                                    event.target.value,
+                                )
                             }
                         />
                     </div>
@@ -437,6 +462,44 @@ function SchemeTab({
                     />
                     Prorata untuk karyawan masuk/resign di tengah periode
                 </label>
+                {autoBases.includes(form.data.basis) && (
+                    <label
+                        style={{
+                            display: 'flex',
+                            alignItems: 'flex-start',
+                            gap: 8,
+                            margin: '0 0 12px',
+                            fontSize: 13,
+                            color: C.text,
+                            cursor: 'pointer',
+                        }}
+                    >
+                        <input
+                            type="checkbox"
+                            style={{ marginTop: 3 }}
+                            checked={form.data.auto_on_payroll}
+                            onChange={(event) =>
+                                form.setData(
+                                    'auto_on_payroll',
+                                    event.target.checked,
+                                )
+                            }
+                        />
+                        <span>
+                            Hitung otomatis saat payroll dijalankan
+                            <span
+                                style={{
+                                    display: 'block',
+                                    fontSize: 12,
+                                    color: C.muted,
+                                }}
+                            >
+                                Tidak perlu tekan Hitung dan setujui per baris —
+                                persetujuan payroll menjadi persetujuannya.
+                            </span>
+                        </span>
+                    </label>
+                )}
                 <ActionBtn
                     icon="plus"
                     label="Simpan Skema"
@@ -444,7 +507,9 @@ function SchemeTab({
                     onClick={onSubmit}
                 />
                 {Object.values(form.errors).length > 0 && (
-                    <div style={{ marginTop: 10, fontSize: 12.5, color: C.red }}>
+                    <div
+                        style={{ marginTop: 10, fontSize: 12.5, color: C.red }}
+                    >
                         {Object.values(form.errors)[0] as string}
                     </div>
                 )}
@@ -467,7 +532,10 @@ function SchemeTab({
                     <tbody>
                         {schemes.length === 0 && (
                             <tr>
-                                <td style={{ ...td, color: C.faint }} colSpan={8}>
+                                <td
+                                    style={{ ...td, color: C.faint }}
+                                    colSpan={8}
+                                >
                                     Belum ada skema insentif.
                                 </td>
                             </tr>
@@ -479,13 +547,33 @@ function SchemeTab({
                                     <td style={td}>{scheme.name}</td>
                                     <td style={td}>
                                         {BASIS_LABELS[scheme.basis]}
+                                        {scheme.auto_on_payroll && (
+                                            <span
+                                                style={{
+                                                    marginLeft: 6,
+                                                    padding: '2px 8px',
+                                                    borderRadius: 100,
+                                                    fontSize: 11,
+                                                    fontWeight: 600,
+                                                    color: C.primary,
+                                                    background: `${C.primary}1A`,
+                                                }}
+                                            >
+                                                Otomatis
+                                            </span>
+                                        )}
                                     </td>
-                                    <td style={td}>{scheme.component ?? '—'}</td>
+                                    <td style={td}>
+                                        {scheme.component ?? '—'}
+                                    </td>
                                     <td style={td}>
                                         {scheme.effective_start_date} –{' '}
-                                        {scheme.effective_end_date ?? 'seterusnya'}
+                                        {scheme.effective_end_date ??
+                                            'seterusnya'}
                                     </td>
-                                    <td style={td}>{scheme.assignments_count}</td>
+                                    <td style={td}>
+                                        {scheme.assignments_count}
+                                    </td>
                                     <td style={td}>{scheme.status}</td>
                                     <td style={{ ...td, textAlign: 'right' }}>
                                         <ActionBtn
@@ -706,7 +794,8 @@ function AssignmentTab({
                 <div
                     style={{
                         display: 'grid',
-                        gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))',
+                        gridTemplateColumns:
+                            'repeat(auto-fit, minmax(200px, 1fr))',
                         gap: 12,
                     }}
                 >
@@ -715,10 +804,15 @@ function AssignmentTab({
                         <select
                             style={input}
                             value={schemeKey}
-                            onChange={(event) => setSchemeKey(event.target.value)}
+                            onChange={(event) =>
+                                setSchemeKey(event.target.value)
+                            }
                         >
                             {schemes.map((scheme) => (
-                                <option key={scheme.id} value={scheme.route_key}>
+                                <option
+                                    key={scheme.id}
+                                    value={scheme.route_key}
+                                >
                                     {scheme.code} · {scheme.name}
                                 </option>
                             ))}
@@ -794,7 +888,8 @@ function AssignmentTab({
                                                       employee.id,
                                                   ]
                                                 : form.data.employee_ids.filter(
-                                                      (id) => id !== employee.id,
+                                                      (id) =>
+                                                          id !== employee.id,
                                                   ),
                                         )
                                     }
@@ -839,7 +934,10 @@ function AssignmentTab({
                     <tbody>
                         {assignments.length === 0 && (
                             <tr>
-                                <td style={{ ...td, color: C.faint }} colSpan={6}>
+                                <td
+                                    style={{ ...td, color: C.faint }}
+                                    colSpan={6}
+                                >
                                     Belum ada penetapan.
                                 </td>
                             </tr>
@@ -892,6 +990,7 @@ function CalculationTab({
     periods,
     selectedPeriodId,
     calculations,
+    unscheduled,
     selected,
     onToggle,
     onAct,
@@ -900,6 +999,7 @@ function CalculationTab({
     periods: PeriodOption[];
     selectedPeriodId: number | null;
     calculations: IncentiveCalculationRow[];
+    unscheduled: UnscheduledWarning[];
     selected: number[];
     onToggle: (id: number) => void;
     onAct: (url: string, extra?: Record<string, unknown>) => void;
@@ -918,6 +1018,41 @@ function CalculationTab({
 
     return (
         <div style={{ display: 'grid', gap: 16 }}>
+            {unscheduled.length > 0 && (
+                <div
+                    style={{
+                        ...card,
+                        padding: '12px 16px',
+                        borderColor: `${C.amber}55`,
+                        background: `${C.amber}0D`,
+                        fontSize: 13,
+                        color: C.text,
+                    }}
+                >
+                    <div
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            fontWeight: 600,
+                            color: C.amber,
+                            marginBottom: 4,
+                        }}
+                    >
+                        <AIcon name="alert-triangle" size={15} />
+                        Belum ada jadwal shift di periode ini
+                    </div>
+                    {unscheduled.map((warning) => (
+                        <div key={warning.scheme}>
+                            {warning.scheme}: {warning.employees.join(', ')}
+                        </div>
+                    ))}
+                    <div style={{ fontSize: 12, color: C.muted, marginTop: 4 }}>
+                        Hari tanpa shift tidak dihitung tepat waktu, jadi
+                        insentif mereka akan Rp 0 sampai jadwalnya diisi.
+                    </div>
+                </div>
+            )}
             <div
                 style={{
                     ...card,
@@ -1045,7 +1180,10 @@ function CalculationTab({
                     <tbody>
                         {calculations.length === 0 && (
                             <tr>
-                                <td style={{ ...td, color: C.faint }} colSpan={7}>
+                                <td
+                                    style={{ ...td, color: C.faint }}
+                                    colSpan={7}
+                                >
                                     Belum ada perhitungan untuk periode ini.
                                 </td>
                             </tr>
@@ -1095,8 +1233,20 @@ function CalculationTab({
                                             background: `${statusColor(row.status)}1A`,
                                         }}
                                     >
-                                        {STATUS_LABELS[row.status] ?? row.status}
+                                        {STATUS_LABELS[row.status] ??
+                                            row.status}
                                     </span>
+                                    {row.source_snapshot?.automatic &&
+                                        row.approver === null && (
+                                            <div
+                                                style={{
+                                                    fontSize: 12,
+                                                    color: C.faint,
+                                                }}
+                                            >
+                                                Otomatis dari payroll
+                                            </div>
+                                        )}
                                     {row.reason && (
                                         <div
                                             style={{
@@ -1123,9 +1273,9 @@ function CalculationTab({
             </div>
 
             <div style={{ fontSize: 12.5, color: C.faint }}>
-                <AIcon name="info" size={13} /> Insentif yang Anda hitung sendiri
-                harus disetujui orang lain, dan hanya yang berstatus disetujui
-                yang ikut dibayar saat payroll dijalankan.
+                <AIcon name="info" size={13} /> Insentif yang Anda hitung
+                sendiri harus disetujui orang lain, dan hanya yang berstatus
+                disetujui yang ikut dibayar saat payroll dijalankan.
             </div>
         </div>
     );

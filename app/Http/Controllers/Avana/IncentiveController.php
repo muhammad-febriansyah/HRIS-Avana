@@ -10,7 +10,9 @@ use App\Models\IncentiveRule;
 use App\Models\IncentiveScheme;
 use App\Models\PayrollComponent;
 use App\Models\PayrollPeriod;
+use App\Models\ShiftSchedule;
 use App\Services\IncentiveCalculator;
+use App\Support\PayrollAttendanceWindow;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -110,7 +112,50 @@ class IncentiveController extends Controller
                 ])
                 ->values(),
             'bases' => IncentiveScheme::BASES,
+            'auto_bases' => IncentiveScheme::AUTO_BASES,
+            'unscheduled' => $period === null ? [] : $this->unscheduledOnTimeEmployees($tenantId, $period),
         ]);
+    }
+
+    /**
+     * Employees on an on-time scheme with no shift rostered anywhere in their
+     * attendance window for the period. An unscheduled day has nothing to be
+     * on time for, so their allowance would come out as nothing — HR should
+     * see that before the run, not on the payslip.
+     *
+     * @return list<array{scheme: string, employees: list<string>}>
+     */
+    private function unscheduledOnTimeEmployees(int $tenantId, PayrollPeriod $period): array
+    {
+        $schemes = IncentiveScheme::forTenant($tenantId)
+            ->effectiveOn($period->end_date ?? $period->start_date)
+            ->where('basis', IncentiveScheme::BASIS_ON_TIME)
+            ->orderBy('code')
+            ->get();
+
+        $warnings = [];
+
+        foreach ($schemes as $scheme) {
+            $missing = $this->calculator->assignedEmployees($scheme, $period)
+                ->reject(function (Employee $employee) use ($tenantId, $period): bool {
+                    $window = PayrollAttendanceWindow::forEmployee($employee, $period)['attendance'] ?? null;
+
+                    return $window !== null && ShiftSchedule::forTenant($tenantId)
+                        ->where('employee_id', $employee->id)
+                        ->whereNotNull('shift_id')
+                        ->whereBetween('date', $window)
+                        ->exists();
+                })
+                ->map(fn (Employee $employee): string => (string) $employee->full_name)
+                ->values()
+                ->all();
+
+            if ($missing !== []) {
+                $warnings[] = ['scheme' => $scheme->name, 'employees' => $missing];
+            }
+        }
+
+        return $warnings;
     }
 
     /** Create a scheme. */
@@ -518,7 +563,7 @@ class IncentiveController extends Controller
             $code->ignore($scheme->id);
         }
 
-        return $request->validate([
+        $data = $request->validate([
             'code' => ['required', 'string', 'max:50', $code],
             'name' => ['required', 'string', 'max:255'],
             'basis' => ['required', Rule::in(IncentiveScheme::BASES)],
@@ -528,9 +573,20 @@ class IncentiveController extends Controller
             'rounding' => ['nullable', Rule::in(IncentiveScheme::ROUNDINGS)],
             'rounding_unit' => ['nullable', 'integer', 'min:1'],
             'prorate_partial_period' => ['boolean'],
+            'auto_on_payroll' => ['boolean'],
             'status' => ['required', Rule::in(['active', 'inactive'])],
             'notes' => ['nullable', 'string'],
         ]);
+
+        // Only a basis measured from records alone can be worked out by the
+        // run; a target or manual figure needs somebody to type it.
+        if (($data['auto_on_payroll'] ?? false) && ! in_array($data['basis'], IncentiveScheme::AUTO_BASES, true)) {
+            throw ValidationException::withMessages([
+                'auto_on_payroll' => 'Hitung otomatis hanya untuk dasar kehadiran, hari tepat waktu, atau kinerja.',
+            ]);
+        }
+
+        return $data;
     }
 
     /**
@@ -551,6 +607,7 @@ class IncentiveController extends Controller
             'rounding' => $scheme->rounding,
             'rounding_unit' => (int) $scheme->rounding_unit,
             'prorate_partial_period' => (bool) $scheme->prorate_partial_period,
+            'auto_on_payroll' => (bool) $scheme->auto_on_payroll,
             'status' => $scheme->status,
             'notes' => $scheme->notes,
             'assignments_count' => (int) ($scheme->active_assignments_count ?? 0),

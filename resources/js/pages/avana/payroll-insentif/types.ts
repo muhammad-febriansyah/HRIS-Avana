@@ -1,6 +1,7 @@
 /** Shared types for the Insentif screens, mirroring `IncentiveController`. */
 
-export type IncentiveBasis = 'attendance' | 'performance' | 'target' | 'manual';
+export type IncentiveBasis =
+    'attendance' | 'attendance_on_time' | 'performance' | 'target' | 'manual';
 
 export type IncentiveRuleRow = {
     id: number;
@@ -25,6 +26,8 @@ export type IncentiveSchemeRow = {
     rounding: string;
     rounding_unit: number;
     prorate_partial_period: boolean;
+    /** Worked out and approved by the payroll run itself. */
+    auto_on_payroll: boolean;
     status: string;
     notes: string | null;
     assignments_count: number;
@@ -47,7 +50,11 @@ export type IncentiveCalculationRow = {
     approver: string | null;
     approved_at: string | null;
     period?: string | null;
+    source_snapshot?: { automatic?: boolean } | null;
 };
+
+/** Employees on an on-time scheme with no shift rostered in the period. */
+export type UnscheduledWarning = { scheme: string; employees: string[] };
 
 export type IncentiveAssignmentRow = {
     id: number;
@@ -61,12 +68,17 @@ export type IncentiveAssignmentRow = {
 };
 
 export type PeriodOption = { id: number; name: string; status: string };
-export type EmployeeOption = { id: number; name: string; employee_number: string };
+export type EmployeeOption = {
+    id: number;
+    name: string;
+    employee_number: string;
+};
 export type ComponentOption = { id: number; code: string | null; name: string };
 
 /** How each basis reads on screen. */
 export const BASIS_LABELS: Record<IncentiveBasis, string> = {
     attendance: 'Kehadiran',
+    attendance_on_time: 'Hari tepat waktu',
     performance: 'Kinerja',
     target: 'Target',
     manual: 'Manual',
@@ -75,6 +87,7 @@ export const BASIS_LABELS: Record<IncentiveBasis, string> = {
 /** What the measured figure means, per basis. */
 export const BASIS_UNITS: Record<IncentiveBasis, string> = {
     attendance: 'hari hadir',
+    attendance_on_time: 'hari tepat waktu',
     performance: 'skor',
     target: 'pencapaian',
     manual: '—',
