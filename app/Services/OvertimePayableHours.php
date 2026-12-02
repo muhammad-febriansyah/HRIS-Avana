@@ -161,16 +161,21 @@ final class OvertimePayableHours
     }
 
     /**
-     * When overtime may start on this day: the later of the shift's end and the
-     * request's own start time. A shift ending before it starts is an overnight
-     * shift, so its end belongs to the following day.
+     * When overtime may start on this day: the latest of the shift's end, the
+     * request's own start time and the clock-in. A shift ending before it
+     * starts is an overnight shift, so its end belongs to the following day.
+     *
+     * On a holiday or weekly rest day every hour worked is overtime, so the
+     * shift's end is no boundary there: a shift company rosters people through
+     * public holidays, and measuring from that shift's end paid a full day's
+     * holiday work as nothing.
      */
     private function boundary(OvertimeRequest $record, Attendance $attendance): ?Carbon
     {
         $date = $attendance->date->toDateString();
         $candidates = [];
 
-        $shiftEnd = $attendance->shift?->end_time;
+        $shiftEnd = $record->day_type === 'holiday' ? null : $attendance->shift?->end_time;
 
         if (is_string($shiftEnd) && $shiftEnd !== '') {
             $end = Carbon::parse($date.' '.$shiftEnd);
@@ -185,6 +190,11 @@ final class OvertimePayableHours
 
         if (is_string($record->start_time) && $record->start_time !== '') {
             $candidates[] = Carbon::parse($date.' '.$record->start_time);
+        }
+
+        // Nobody works overtime before they arrive.
+        if ($attendance->clock_in_at !== null) {
+            $candidates[] = Carbon::parse($attendance->clock_in_at);
         }
 
         if ($candidates === []) {

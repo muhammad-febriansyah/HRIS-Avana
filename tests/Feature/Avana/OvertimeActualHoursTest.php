@@ -8,6 +8,7 @@ use App\Models\PayrollComponent;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
 use App\Models\PayrollRunItem;
+use App\Models\Shift;
 use App\Models\Tenant;
 use App\Models\User;
 use App\Services\OvertimePayableHours;
@@ -164,6 +165,47 @@ it('picks up an attendance correction on the next run, before the period is lock
     expect((float) $item->calculation_snapshot['overtime_hours'])->toBe(4.0)
         ->and((float) collect($item->calculation_snapshot['earnings'])->firstWhere('name', 'Tunjangan Transport')['amount'])
         ->toBe(120_000.0);
+});
+
+it('pays a rostered holiday worked in full, from the clock-in rather than the shift end', function (): void {
+    payPerOvertimeHour($this);
+
+    $shift = Shift::create([
+        'tenant_id' => $this->tenant->id, 'code' => 'PG-HOL', 'name' => 'Pagi',
+        'start_time' => '08:00:00', 'end_time' => '16:00:00',
+        'late_tolerance_minutes' => 5, 'status' => 'active',
+    ]);
+    $date = $this->period->start_date->copy()->addDay();
+
+    $overtime = OvertimeRequest::create([
+        'tenant_id' => $this->tenant->id,
+        'employee_id' => $this->employee->id,
+        'branch_id' => $this->employee->branch_id,
+        'date' => $date->toDateString(),
+        'day_type' => 'holiday',
+        'start_time' => '08:00',
+        'hours' => 8,
+        'status' => 'approved',
+    ]);
+
+    // Rostered on the public holiday, arrived half an hour late, left at 16:00.
+    Attendance::create([
+        'tenant_id' => $this->tenant->id,
+        'employee_id' => $this->employee->id,
+        'branch_id' => $this->employee->branch_id,
+        'shift_id' => $shift->id,
+        'date' => $date->toDateString(),
+        'status' => 'late',
+        'clock_in_at' => $date->copy()->setTime(8, 30),
+        'clock_out_at' => $date->copy()->setTime(16, 0),
+    ]);
+
+    $item = overtimeItem($this);
+    $audit = collect($item->calculation_snapshot['overtime_records'])->firstWhere('overtime_request_id', $overtime->id);
+
+    expect((float) $audit['actual_hours'])->toBe(7.5)
+        ->and((float) $audit['payable_hours'])->toBe(7.5)
+        ->and($audit['basis'])->toBe(OvertimePayableHours::BASIS_ACTUAL);
 });
 
 it('refuses a second overtime filing that overlaps one already on the books', function (): void {
