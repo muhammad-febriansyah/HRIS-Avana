@@ -37,6 +37,7 @@ const CALC_LABEL: Record<CalcType, { label: string; icon: string }> = {
     jumlah_tetap: { label: 'Jumlah Tetap', icon: 'calendar' },
     per_hari: { label: 'Per Hari', icon: 'calendar-days' },
     per_jam: { label: 'Per Jam', icon: 'clock' },
+    per_hari_alpa: { label: 'Per Hari Alpa', icon: 'calendar-x' },
     persentase: { label: 'Persentase', icon: 'percent' },
     rumus: { label: 'Rumus', icon: 'calculator' },
 };
@@ -207,7 +208,9 @@ export default function PayrollKomponen({
                   ? 'per_present_day'
                   : tipe === 'per_jam'
                     ? 'per_overtime_hour'
-                    : 'fixed';
+                    : tipe === 'per_hari_alpa'
+                      ? 'per_absent_day'
+                      : 'fixed';
         const payload = {
             code: form.data.code,
             name: form.data.name,
@@ -998,9 +1001,21 @@ export default function PayrollKomponen({
                                 <select
                                     style={input}
                                     value={form.data.group}
-                                    onChange={(e) =>
-                                        form.setData('group', e.target.value)
-                                    }
+                                    onChange={(e) => {
+                                        const group = e.target.value;
+
+                                        form.setData((data) => ({
+                                            ...data,
+                                            group,
+                                            // Per Hari Alpa only ever takes
+                                            // money off.
+                                            tipe:
+                                                group !== 'potongan' &&
+                                                data.tipe === 'per_hari_alpa'
+                                                    ? 'jumlah_tetap'
+                                                    : data.tipe,
+                                        }));
+                                    }}
                                 >
                                     <option value="penerimaan">
                                         Pendapatan
@@ -1025,6 +1040,11 @@ export default function PayrollKomponen({
                                     </option>
                                     <option value="per_hari">Per Hari</option>
                                     <option value="per_jam">Per Jam</option>
+                                    {form.data.group === 'potongan' && (
+                                        <option value="per_hari_alpa">
+                                            Per Hari Alpa
+                                        </option>
+                                    )}
                                     <option value="persentase">
                                         Persentase
                                     </option>
@@ -1363,6 +1383,10 @@ const CALC_DESC: Record<CalcType, { desc: string; color: string }> = {
     per_jam: {
         desc: 'Nilai komponen dihitung per jam lembur',
         color: '#0891B2',
+    },
+    per_hari_alpa: {
+        desc: 'Dipotong per hari Alpa, nominal per karyawan',
+        color: '#DC2626',
     },
     persentase: {
         desc: 'Nilai komponen berdasarkan persentase',

@@ -70,9 +70,10 @@ final class PayrollImportLayout
     /**
      * The bases whose stored amount is a rate rather than a month's money: a
      * percentage of another component, a per-present-day allowance, an hourly
-     * overtime rate. Nothing can pre-fill a month from those.
+     * overtime rate, a per-Alpa-day cut. Nothing can pre-fill a month from
+     * those.
      */
-    public const VARIABLE_BASES = ['percentage', 'per_present_day', 'per_overtime_hour'];
+    public const VARIABLE_BASES = ['percentage', ...PayrollComponent::ATTENDANCE_BASES];
 
     /**
      * The tenant's salary components in template order: Gaji Pokok, the fixed
@@ -91,7 +92,7 @@ final class PayrollImportLayout
             ->where('status', 'active')
             ->orderByRaw("(type = 'deduction' OR component_group = 'potongan')")
             ->orderByRaw(BasicWageComponent::orderFirstSql())
-            ->orderByRaw('(is_fixed = 0 OR calc_basis IN (?, ?, ?))', self::VARIABLE_BASES)
+            ->orderByRaw('(is_fixed = 0 OR calc_basis IN ('.implode(', ', array_fill(0, count(self::VARIABLE_BASES), '?')).'))', self::VARIABLE_BASES)
             ->orderBy('id')
             ->get();
     }
@@ -233,6 +234,7 @@ final class PayrollImportLayout
         return match ($component->calc_basis) {
             'per_present_day' => 'Dihitung per hari hadir — isi total sebulan.',
             'per_overtime_hour' => 'Dihitung per jam lembur — isi total sebulan.',
+            'per_absent_day' => 'Dihitung per hari alpa — isi total sebulan.',
             'percentage' => 'Persentase dari komponen lain — isi nominal rupiahnya.',
             default => $component->is_fixed
                 ? 'Nominal tetap per bulan.'

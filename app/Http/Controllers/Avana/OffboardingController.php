@@ -210,7 +210,7 @@ class OffboardingController extends Controller
                 if ($component !== null
                     && ! isset($handledComponentIds[$component->id])
                     && $component->type !== 'deduction'
-                    && ! in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true)) {
+                    && ! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true)) {
                     $total += (float) $masterComponent->amount;
                 }
             }

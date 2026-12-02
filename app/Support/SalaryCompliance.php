@@ -68,7 +68,7 @@ final class SalaryCompliance
                 $effectiveFrom = $row->effective_start_date?->toDateString();
             } elseif ($component->calc_basis === 'percentage') {
                 $percentages[] = ['component' => $component, 'percent' => (float) $row->amount];
-            } elseif (! in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true)) {
+            } elseif (! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true)) {
                 $allowances += (float) $row->amount;
                 $amounts[$component->id] = ($amounts[$component->id] ?? 0.0) + (float) $row->amount;
             }
@@ -90,7 +90,7 @@ final class SalaryCompliance
                     || isset($handled[$component->id])
                     || $component->type === 'deduction'
                     || $component->component_group === 'potongan'
-                    || in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true)) {
+                    || in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true)) {
                     continue;
                 }
 

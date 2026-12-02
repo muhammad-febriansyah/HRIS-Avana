@@ -12,6 +12,32 @@ final class PayrollComponent extends Model
 {
     use SoftDeletes;
 
+    /** The stored amount is paid for each day the employee was present. */
+    public const BASIS_PER_PRESENT_DAY = 'per_present_day';
+
+    /** The stored amount is paid for each payable overtime hour. */
+    public const BASIS_PER_OVERTIME_HOUR = 'per_overtime_hour';
+
+    /**
+     * The stored amount is deducted for each day marked Alpa — a company that
+     * sets a fixed "potongan tidak masuk" per person instead of docking the
+     * basic wage proportionally.
+     */
+    public const BASIS_PER_ABSENT_DAY = 'per_absent_day';
+
+    /**
+     * Bases whose stored amount is a rate multiplied by a count from the
+     * attendance record, not a month's money. They are never prorated, never
+     * part of a fixed monthly wage, and never pre-filled for a month.
+     *
+     * @var list<string>
+     */
+    public const ATTENDANCE_BASES = [
+        self::BASIS_PER_PRESENT_DAY,
+        self::BASIS_PER_OVERTIME_HOUR,
+        self::BASIS_PER_ABSENT_DAY,
+    ];
+
     protected $guarded = [];
 
     protected function casts(): array

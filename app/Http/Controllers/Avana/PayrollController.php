@@ -1059,6 +1059,7 @@ class PayrollController extends Controller
                     'deductions' => $pay['deductions'],
                     'present_days' => $pay['present_days'],
                     'absence' => $pay['absence'],
+                    'absent_day_cuts' => $pay['absent_day_cuts'],
                     'attendance_cut_off' => $pay['attendance_cut_off'],
                     'overtime_hours' => $pay['overtime_hours'],
                     'overtime' => $pay['overtime_snapshot'],
@@ -2578,6 +2579,16 @@ class PayrollController extends Controller
             );
         }
 
+        $absentDayCut = collect($pay['absent_day_cuts'] ?? [])->firstWhere('name', $row['name']);
+
+        if ($absentDayCut !== null) {
+            return sprintf(
+                '%d hari Alpa × Rp %s per hari (potongan tidak masuk yang ditetapkan untuk karyawan ini). Data: Kehadiran → Absensi.',
+                $absentDayCut['days'],
+                number_format((float) $absentDayCut['rate'], 0, ',', '.'),
+            );
+        }
+
         if ($row['name'] === 'Denda Absensi') {
             $window = $pay['payday_snapshot']['window'] ?? null;
 
@@ -2654,6 +2665,7 @@ class PayrollController extends Controller
             : null;
 
         $presentDays = 0;
+        $absentDays = 0;
         $overtimeRecords = collect();
         $attendanceRange = null;
 
@@ -2671,6 +2683,13 @@ class PayrollController extends Controller
                 ->where('employee_id', $employee->id)
                 ->whereBetween('date', $attendanceRange)
                 ->whereIn('status', ['present', 'late'])
+                ->distinct()
+                ->count('date');
+
+            $absentDays = Attendance::forTenant($tenantId)
+                ->where('employee_id', $employee->id)
+                ->whereBetween('date', $attendanceRange)
+                ->where('status', 'absent')
                 ->distinct()
                 ->count('date');
 
@@ -2722,6 +2741,13 @@ class PayrollController extends Controller
         $bpjsBasis = 0.0;
         $hasBpjsBaseComponent = false;
         $hasCustomOvertime = false;
+
+        // "Potongan tidak masuk" set per person (Per Hari Alpa): what it took
+        // off, line by line, and whether the employee has a rate at all — a
+        // rate replaces the proportional Potongan Alpa, a missing one keeps it.
+        /** @var list<array{name: string, rate: float, days: int, amount: float}> $absentDayCuts */
+        $absentDayCuts = [];
+        $hasAbsentDayRate = false;
 
         $salaryComponents = EmployeeSalaryComponent::forTenant($tenantId)
             ->where('employee_id', $employee->id)
@@ -2780,7 +2806,8 @@ class PayrollController extends Controller
             }
 
             if ($component->basis_type !== null) {
-                [$amount, $proratable] = $this->derivedComponentAmount($component, $employee, (float) $salaryComponent->amount, $presentDays, $overtimeHours, $tenantId, $period->end_date);
+                [$amount, $proratable] = $this->derivedComponentAmount($component, $employee, (float) $salaryComponent->amount, $presentDays, $overtimeHours, $tenantId, $period->end_date, $absentDays);
+                $this->trackAbsentDayCut($component, (float) $salaryComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
                 $this->collectComponent($component, $amount, $proratable, $earnings, $deductions, $basic, $overtimeBasis, $bpjsBasis, $hasBpjsBaseComponent, (bool) $salaryComponent->is_bpjs_exempt);
             } else {
                 $amount = $this->amountForBasis(
@@ -2789,8 +2816,10 @@ class PayrollController extends Controller
                     $presentDays,
                     $overtimeHours,
                     $this->percentageBase($component, $employee, $tenantId, $period->end_date),
+                    $absentDays,
                 );
-                $proratable = ! in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true);
+                $this->trackAbsentDayCut($component, (float) $salaryComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
+                $proratable = ! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true);
 
                 $this->collectComponent($component, $amount, $proratable, $earnings, $deductions, $basic, $overtimeBasis, $bpjsBasis, $hasBpjsBaseComponent, (bool) $salaryComponent->is_bpjs_exempt);
             }
@@ -2836,7 +2865,7 @@ class PayrollController extends Controller
                 }
 
                 if ($component->basis_type !== null) {
-                    [$amount] = $this->derivedComponentAmount($component, $employee, (float) $masterComponent->amount, $presentDays, $overtimeHours, $tenantId, $period->end_date);
+                    [$amount] = $this->derivedComponentAmount($component, $employee, (float) $masterComponent->amount, $presentDays, $overtimeHours, $tenantId, $period->end_date, $absentDays);
                 } else {
                     // The template's nominal is the only source. There is no
                     // fallback: a component checked into a template with no
@@ -2851,14 +2880,17 @@ class PayrollController extends Controller
                         $presentDays,
                         $overtimeHours,
                         $this->percentageBase($component, $employee, $tenantId, $period->end_date),
+                        $absentDays,
                     );
                 }
+
+                $this->trackAbsentDayCut($component, (float) $masterComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
 
                 // is_prorate scales the amount now by the master's Jumlah Hari /
                 // Perhitungan Hari factor; otherwise a fixed monthly component is
                 // still prorated by the mid-period (join/resign) factor below, and
                 // per-day/per-hour components are already scaled by their count.
-                $attendanceBased = in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true);
+                $attendanceBased = in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true);
                 $proratable = ! $masterComponent->is_prorate && ! $attendanceBased;
 
                 if ($masterComponent->is_prorate && ! $attendanceBased && $masterProrateFactor !== null) {
@@ -3064,7 +3096,7 @@ class PayrollController extends Controller
         // Potongan Alpa: the wage of a day not worked is not owed. It is pay
         // never earned rather than a charge on pay earned, so it comes off the
         // PPh 21 base as well; the BPJS base stays on the contracted wage.
-        $absence = $this->absenceDeduction($employee, $tenantId, $attendanceRange, $master, $fullBasic, $basic, $basicFollowsAttendance);
+        $absence = $this->absenceDeduction($employee, $tenantId, $attendanceRange, $master, $fullBasic, $basic, $basicFollowsAttendance, $hasAbsentDayRate);
 
         if ($absence !== null && $absence['amount'] > 0) {
             $deductions[] = [
@@ -3073,6 +3105,14 @@ class PayrollController extends Controller
             ];
 
             $taxableGross = max(0.0, $taxableGross - $absence['amount']);
+        }
+
+        // The per-person cut stands in for Potongan Alpa, so it is treated the
+        // same way: pay never earned, off the PPh 21 base too.
+        $absentDayCutTotal = (float) array_sum(array_column($absentDayCuts, 'amount'));
+
+        if ($absentDayCutTotal > 0) {
+            $taxableGross = max(0.0, $taxableGross - $absentDayCutTotal);
         }
 
         // Recurring loan installments deducted from take-home pay.
@@ -3165,6 +3205,8 @@ class PayrollController extends Controller
             // Alpa days in the window and what they cost, or why nothing was
             // docked for them — null when there were none.
             'absence' => $absence,
+            // The per-person Per Hari Alpa lines and the days behind each.
+            'absent_day_cuts' => $absentDayCuts,
             // Which cut-off the per-day attendance allowance waits for, whether
             // it has closed, and the component lines held back while it has not.
             'attendance_cut_off' => [
@@ -3362,7 +3404,7 @@ class PayrollController extends Controller
 
             if ($component !== null
                 && $component->type !== 'deduction'
-                && ! in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true)) {
+                && ! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true)) {
                 $handledComponentIds[$component->id] = true;
                 $total += (float) $salaryComponent->amount;
             }
@@ -3383,7 +3425,7 @@ class PayrollController extends Controller
                 if ($component !== null
                     && ! isset($handledComponentIds[$component->id])
                     && $component->type !== 'deduction'
-                    && ! in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true)) {
+                    && ! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true)) {
                     $total += (float) $masterComponent->amount;
                 }
             }
@@ -3399,14 +3441,35 @@ class PayrollController extends Controller
      * it only means something against the component it is a percentage of —
      * `$percentBase`, which the caller resolves for the employee.
      */
-    private function amountForBasis(float $amount, ?string $calcBasis, int $presentDays, float $overtimeHours = 0.0, float $percentBase = 0.0): float
+    private function amountForBasis(float $amount, ?string $calcBasis, int $presentDays, float $overtimeHours = 0.0, float $percentBase = 0.0, int $absentDays = 0): float
     {
         return match ($calcBasis) {
-            'per_present_day' => $amount * $presentDays,
-            'per_overtime_hour' => $amount * $overtimeHours,
+            PayrollComponent::BASIS_PER_PRESENT_DAY => $amount * $presentDays,
+            PayrollComponent::BASIS_PER_OVERTIME_HOUR => $amount * $overtimeHours,
+            PayrollComponent::BASIS_PER_ABSENT_DAY => $amount * $absentDays,
             'percentage' => round($amount / 100 * $percentBase),
             default => $amount,
         };
+    }
+
+    /**
+     * Note a Per Hari Alpa component's cut: the line it produced, and whether
+     * the employee has a rate at all. A rate of nothing (a person the company
+     * has not priced yet) keeps the proportional Potongan Alpa in force.
+     *
+     * @param  list<array{name: string, rate: float, days: int, amount: float}>  $cuts
+     */
+    private function trackAbsentDayCut(PayrollComponent $component, float $rate, int $absentDays, float $amount, array &$cuts, bool &$hasRate): void
+    {
+        if ($component->calc_basis !== PayrollComponent::BASIS_PER_ABSENT_DAY || $rate <= 0) {
+            return;
+        }
+
+        $hasRate = true;
+
+        if ($amount > 0) {
+            $cuts[] = ['name' => (string) $component->name, 'rate' => $rate, 'days' => $absentDays, 'amount' => $amount];
+        }
     }
 
     /**
@@ -3493,7 +3556,7 @@ class PayrollController extends Controller
      * @param  array{0: string, 1: string}|null  $range
      * @return array{days: int, amount: float, daily_rate: float, divisor: int, divisor_source: string, skipped: string|null}|null
      */
-    private function absenceDeduction(Employee $employee, int $tenantId, ?array $range, ?SalaryMaster $master, float $fullBasic, float $paidBasic, bool $basicFollowsAttendance): ?array
+    private function absenceDeduction(Employee $employee, int $tenantId, ?array $range, ?SalaryMaster $master, float $fullBasic, float $paidBasic, bool $basicFollowsAttendance, bool $hasAbsentDayRate = false): ?array
     {
         if ($range === null) {
             return null;
@@ -3515,6 +3578,9 @@ class PayrollController extends Controller
         $source = $masterDivisor !== null ? 'master_gaji' : 'hari_kerja';
 
         $skipped = match (true) {
+            // The company set its own per-day cut for this person: charging
+            // the proportional one as well would take the same day twice.
+            $hasAbsentDayRate => 'potongan_per_hari_alpa',
             $basicFollowsAttendance => 'gaji_pokok_mengikuti_kehadiran',
             $fullBasic <= 0.0 => 'tanpa_gaji_pokok',
             $divisor <= 0 => 'tanpa_pembagi',
@@ -3573,9 +3639,9 @@ class PayrollController extends Controller
      *
      * @return array{0: float, 1: bool}
      */
-    private function derivedComponentAmount(PayrollComponent $component, Employee $employee, float $attachmentAmount, int $presentDays, float $overtimeHours, int $tenantId, CarbonInterface|string|null $on = null): array
+    private function derivedComponentAmount(PayrollComponent $component, Employee $employee, float $attachmentAmount, int $presentDays, float $overtimeHours, int $tenantId, CarbonInterface|string|null $on = null, int $absentDays = 0): array
     {
-        $attendanceBasis = ['per_present_day', 'per_overtime_hour'];
+        $attendanceBasis = PayrollComponent::ATTENDANCE_BASES;
         $percentBase = $this->percentageBase($component, $employee, $tenantId, $on);
 
         switch ($component->basis_type) {
@@ -3584,7 +3650,7 @@ class PayrollController extends Controller
                     ? (float) $component->basis_value
                     : $attachmentAmount;
 
-                $amount = $this->amountForBasis($base, $component->calc_basis, $presentDays, $overtimeHours, $percentBase);
+                $amount = $this->amountForBasis($base, $component->calc_basis, $presentDays, $overtimeHours, $percentBase, $absentDays);
 
                 return [$amount, ! in_array($component->calc_basis, $attendanceBasis, true)];
 
@@ -3593,7 +3659,7 @@ class PayrollController extends Controller
                 // from the same place as everything else, the employee's salary
                 // or the Master Gaji it was copied from.
                 $base = $attachmentAmount;
-                $amount = $this->amountForBasis($base, $component->calc_basis, $presentDays, $overtimeHours, $percentBase);
+                $amount = $this->amountForBasis($base, $component->calc_basis, $presentDays, $overtimeHours, $percentBase, $absentDays);
 
                 return [$amount, ! in_array($component->calc_basis, $attendanceBasis, true)];
 
@@ -3601,7 +3667,7 @@ class PayrollController extends Controller
                 return [$this->evaluateComponentFormula($component, $employee, $tenantId, $on), false];
 
             default:
-                $amount = $this->amountForBasis($attachmentAmount, $component->calc_basis, $presentDays, $overtimeHours, $percentBase);
+                $amount = $this->amountForBasis($attachmentAmount, $component->calc_basis, $presentDays, $overtimeHours, $percentBase, $absentDays);
 
                 return [$amount, ! in_array($component->calc_basis, $attendanceBasis, true)];
         }

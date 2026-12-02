@@ -225,7 +225,7 @@ class OvertimeRuleController extends Controller
                 'locked' => BasicWageComponent::matches($component->code),
                 // Paid per present day or per overtime hour, so it is not a
                 // fixed allowance however it is ticked.
-                'variable' => in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true),
+                'variable' => in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true),
             ])
             ->values()
             ->all();
