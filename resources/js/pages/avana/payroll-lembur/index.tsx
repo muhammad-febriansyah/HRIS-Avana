@@ -1,4 +1,5 @@
 import { Head, router, useForm } from '@inertiajs/react';
+import { useRef } from 'react';
 import { toast } from 'sonner';
 import OvertimeRuleController from '@/actions/App/Http/Controllers/Avana/OvertimeRuleController';
 import { ActionBtn, AIcon, C, card } from '@/lib/avana';
@@ -34,6 +35,12 @@ interface WorkedExample {
     total: number;
 }
 
+interface SalaryBand {
+    id: number;
+    min_basic: number;
+    hourly_rate: number;
+}
+
 interface Props {
     policy: {
         max_hours_per_day: number;
@@ -47,6 +54,9 @@ interface Props {
     dayTypes: { value: string; label: string }[];
     basis: BasisComponent[];
     example: WorkedExample | null;
+    salaryBands: SalaryBand[];
+    /** Master Gaji codes set to "Tabel golongan gaji". */
+    bandMasters: string[];
 }
 
 const input: React.CSSProperties = {
@@ -126,6 +136,8 @@ export default function PayrollLembur({
     dayTypes,
     basis,
     example,
+    salaryBands,
+    bandMasters,
 }: Props) {
     const policyForm = useForm({
         max_hours_per_day: String(policy.max_hours_per_day),
@@ -689,6 +701,8 @@ export default function PayrollLembur({
                     </div>
                 )}
 
+                <SalaryBandCard bands={salaryBands} masters={bandMasters} />
+
                 <div style={{ ...card, padding: 22 }}>
                     <div style={sectionTitle}>Aturan Dasar</div>
                     <div style={hint}>
@@ -820,5 +834,209 @@ export default function PayrollLembur({
                 </div>
             </div>
         </>
+    );
+}
+
+/**
+ * "Tabel golongan gaji": a flat overtime rate per hour chosen by the basic
+ * wage, read by every Master Gaji whose Perhitungan Overtime is set to it.
+ */
+function SalaryBandCard({
+    bands,
+    masters,
+}: {
+    bands: SalaryBand[];
+    masters: string[];
+}) {
+    const fileInput = useRef<HTMLInputElement>(null);
+    const bandForm = useForm({ min_basic: '', hourly_rate: '' });
+
+    const saveBand = () =>
+        bandForm.post(OvertimeRuleController.storeBand().url, {
+            preserveScroll: true,
+            onSuccess: () => {
+                bandForm.reset();
+                toast.success('Golongan tarif lembur disimpan');
+            },
+            onError: (errors) =>
+                toast.error(
+                    errors.min_basic ??
+                        errors.hourly_rate ??
+                        'Periksa isian golongan',
+                ),
+        });
+
+    const deleteBand = (id: number) =>
+        router.delete(OvertimeRuleController.destroyBand(id).url, {
+            preserveScroll: true,
+            onSuccess: () => toast.success('Golongan tarif lembur dihapus'),
+        });
+
+    const importFile = (file: File | undefined) => {
+        if (!file) {
+            return;
+        }
+
+        if (
+            bands.length > 0 &&
+            !window.confirm(
+                `Impor akan mengganti ${bands.length} golongan yang ada dengan isi berkas. Lanjutkan?`,
+            )
+        ) {
+            if (fileInput.current) {
+                fileInput.current.value = '';
+            }
+
+            return;
+        }
+
+        router.post(
+            OvertimeRuleController.importBands().url,
+            { file },
+            {
+                forceFormData: true,
+                preserveScroll: true,
+                onError: (errors) =>
+                    toast.error(errors.file ?? 'Berkas gagal diimpor', {
+                        duration: 10000,
+                    }),
+                onFinish: () => {
+                    if (fileInput.current) {
+                        fileInput.current.value = '';
+                    }
+                },
+            },
+        );
+    };
+
+    return (
+        <div style={{ ...card, padding: 22, marginBottom: 18 }}>
+            <div
+                style={{
+                    display: 'flex',
+                    justifyContent: 'space-between',
+                    alignItems: 'flex-start',
+                    gap: 16,
+                }}
+            >
+                <div>
+                    <div style={sectionTitle}>
+                        Tarif Lembur per Golongan Gaji
+                    </div>
+                    <div style={hint}>
+                        Tarif rupiah per jam berdasarkan gaji pokok, tanpa
+                        pengali jenis hari. Gaji di antara dua baris memakai
+                        baris di bawahnya; gaji di bawah baris pertama tetap
+                        dihitung reguler. Dipakai Master Gaji yang Perhitungan
+                        Overtime-nya &ldquo;Tabel golongan gaji&rdquo;
+                        {masters.length > 0
+                            ? `: ${masters.join(', ')}.`
+                            : ' — belum ada yang memakai.'}
+                    </div>
+                </div>
+                <div>
+                    <input
+                        ref={fileInput}
+                        type="file"
+                        accept=".xlsx,.xls,.csv"
+                        style={{ display: 'none' }}
+                        onChange={(e) => importFile(e.target.files?.[0])}
+                    />
+                    <ActionBtn
+                        icon="upload"
+                        label="Impor Excel"
+                        variant="neutral"
+                        onClick={() => fileInput.current?.click()}
+                    />
+                </div>
+            </div>
+
+            <table
+                style={{
+                    width: '100%',
+                    borderCollapse: 'collapse',
+                    marginBottom: 14,
+                }}
+            >
+                <thead>
+                    <tr>
+                        <th style={th}>Gaji pokok mulai</th>
+                        <th style={th}>Tarif per jam</th>
+                        <th style={{ ...th, textAlign: 'right' }}>Aksi</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {bands.length === 0 && (
+                        <tr>
+                            <td style={{ ...td, color: C.faint }} colSpan={3}>
+                                Belum ada golongan. Tambah baris atau impor
+                                tabel tarif lembur dari Excel.
+                            </td>
+                        </tr>
+                    )}
+                    {bands.map((band) => (
+                        <tr key={band.id}>
+                            <td style={td}>{rupiah(band.min_basic)}</td>
+                            <td style={td}>{rupiah(band.hourly_rate)}</td>
+                            <td style={{ ...td, textAlign: 'right' }}>
+                                <ActionBtn
+                                    icon="trash-2"
+                                    label="Hapus"
+                                    variant="danger"
+                                    onClick={() => deleteBand(band.id)}
+                                />
+                            </td>
+                        </tr>
+                    ))}
+                </tbody>
+            </table>
+
+            <div
+                style={{
+                    display: 'grid',
+                    gridTemplateColumns: '1fr 1fr auto',
+                    gap: 12,
+                    alignItems: 'end',
+                }}
+            >
+                <div>
+                    <label style={label}>Gaji pokok mulai (Rp)</label>
+                    <input
+                        type="number"
+                        min={100000}
+                        step={100000}
+                        style={input}
+                        value={bandForm.data.min_basic}
+                        onChange={(e) =>
+                            bandForm.setData('min_basic', e.target.value)
+                        }
+                        placeholder="3200000"
+                    />
+                </div>
+                <div>
+                    <label style={label}>Tarif per jam (Rp)</label>
+                    <input
+                        type="number"
+                        min={1}
+                        step={500}
+                        style={input}
+                        value={bandForm.data.hourly_rate}
+                        onChange={(e) =>
+                            bandForm.setData('hourly_rate', e.target.value)
+                        }
+                        placeholder="23000"
+                    />
+                </div>
+                <button
+                    type="button"
+                    style={primaryBtn}
+                    onClick={saveBand}
+                    disabled={bandForm.processing}
+                >
+                    <AIcon name="plus" size={15} color="#fff" />
+                    Simpan Golongan
+                </button>
+            </div>
+        </div>
     );
 }

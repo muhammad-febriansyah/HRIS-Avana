@@ -9,6 +9,18 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 final class SalaryMaster extends Model
 {
+    /** Perhitungan Overtime: statutory PP 35/2021, 1/173 × the day's multiplier. */
+    public const OVERTIME_REGULAR = 'reguler';
+
+    /** A flat per-hour component on the employee's salary is the overtime line. */
+    public const OVERTIME_FLAT = 'flat';
+
+    /** A flat rate per hour looked up from the basic wage on the Setup Lembur table. */
+    public const OVERTIME_SALARY_BAND = 'tabel_gaji';
+
+    /** @var list<string> */
+    public const OVERTIME_METHODS = [self::OVERTIME_REGULAR, self::OVERTIME_FLAT, self::OVERTIME_SALARY_BAND];
+
     protected $guarded = [];
 
     protected function casts(): array

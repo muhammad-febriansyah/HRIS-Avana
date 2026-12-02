@@ -351,6 +351,9 @@ Route::middleware(['auth', 'verified', EnsureAvanaAccess::class, EnsurePayrollUn
     Route::delete('payroll/lembur/rate/{rate}', [OvertimeRuleController::class, 'destroyRate'])->name('payroll.lembur.rate.destroy');
     Route::post('payroll/lembur/reset', [OvertimeRuleController::class, 'resetRates'])->name('payroll.lembur.reset');
     Route::post('payroll/lembur/basis/{component}', [OvertimeRuleController::class, 'setBasisComponent'])->name('payroll.lembur.basis');
+    Route::post('payroll/lembur/golongan', [OvertimeRuleController::class, 'storeBand'])->name('payroll.lembur.band.store');
+    Route::post('payroll/lembur/golongan/impor', [OvertimeRuleController::class, 'importBands'])->name('payroll.lembur.band.import');
+    Route::delete('payroll/lembur/golongan/{band}', [OvertimeRuleController::class, 'destroyBand'])->name('payroll.lembur.band.destroy');
 
     // Mapping Payday (pay date + attendance cut-off per employee group)
     Route::get('payroll/payday', [PaydayController::class, 'index'])->name('payroll.payday');

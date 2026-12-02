@@ -421,3 +421,18 @@ it('scopes a salary master to its tenant on the checklist endpoint', function ()
         ->post('spec-mg/master-gaji/'.$master->id.'/component', ['payroll_component_id' => $component->id, 'checked' => true])
         ->assertNotFound();
 });
+
+it('saves the salary band overtime method on a Master Gaji', function (): void {
+    $master = SalaryMaster::create(['tenant_id' => $this->tenant->id, 'code' => 'MG-BAND', 'category' => 'Workshop']);
+
+    actingAs($this->admin)
+        ->put('spec-mg/master-gaji/'.$master->id, [
+            'code' => 'MG-BAND',
+            'category' => 'Workshop',
+            'overtime_calc_method' => SalaryMaster::OVERTIME_SALARY_BAND,
+        ])
+        ->assertSessionHasNoErrors()
+        ->assertSessionHas('success');
+
+    expect($master->refresh()->overtime_calc_method)->toBe(SalaryMaster::OVERTIME_SALARY_BAND);
+});

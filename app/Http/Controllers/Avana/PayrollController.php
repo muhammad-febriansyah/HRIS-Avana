@@ -19,6 +19,7 @@ use App\Models\EmployeeSalaryComponent;
 use App\Models\IncentiveCalculation;
 use App\Models\Loan;
 use App\Models\OvertimeRequest;
+use App\Models\OvertimeSalaryBand;
 use App\Models\Payday;
 use App\Models\PayrollComponent;
 use App\Models\PayrollCorrection;
@@ -816,6 +817,7 @@ class PayrollController extends Controller
                 ->max('updated_at'),
             DB::table('overtime_policies')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('overtime_rates')->where('tenant_id', $tenantId)->max('updated_at'),
+            DB::table('overtime_salary_bands')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('attendance_penalty_rules')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('paydays')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('employee_bpjs_profiles')->where('tenant_id', $tenantId)->max('updated_at'),
@@ -2332,6 +2334,15 @@ class PayrollController extends Controller
         if ($row['name'] === 'Lembur') {
             $overtime = $pay['overtime_snapshot'] ?? null;
 
+            if (is_array($overtime) && ($overtime['method'] ?? null) === SalaryMaster::OVERTIME_SALARY_BAND) {
+                return sprintf(
+                    'Tarif golongan gaji pokok Rp %s ke atas: Rp %s per jam × %s jam lembur disetujui. Tabel: Payroll → Setup Lembur.',
+                    number_format((float) $overtime['band_min_basic'], 0, ',', '.'),
+                    number_format((float) $overtime['hourly_rate'], 0, ',', '.'),
+                    rtrim(rtrim(number_format((float) $overtime['hours'], 2, ',', '.'), '0'), ','),
+                );
+            }
+
             if (is_array($overtime) && ($overtime['hourly_rate'] ?? 0) > 0) {
                 return sprintf(
                     'Upah sejam = basis Rp %s ÷ %d = Rp %s, × pengali jenis hari × %s jam lembur disetujui%s. Aturan: Payroll → Setup Lembur.',
@@ -3063,7 +3074,33 @@ class PayrollController extends Controller
         // a position component.
         $overtimeSnapshot = null;
 
-        if (! $hasCustomOvertime && $overtimeRecords->isNotEmpty()) {
+        // "Tabel golongan gaji" on the Master Gaji: a flat rupiah per payable
+        // hour, chosen by the employee's full basic wage. A wage below the
+        // table's first row has no band and falls back to the statutory
+        // method, so nobody is paid less than the law's floor by omission.
+        $overtimeBand = ! $hasCustomOvertime
+            && $overtimeRecords->isNotEmpty()
+            && $master?->overtime_calc_method === SalaryMaster::OVERTIME_SALARY_BAND
+                ? OvertimeSalaryBand::forBasic($tenantId, $fullBasic)
+                : null;
+
+        if ($overtimeBand !== null) {
+            $hourlyRate = (float) $overtimeBand->hourly_rate;
+            $overtimePay = round($hourlyRate * $overtimeHours);
+
+            if ($overtimePay > 0) {
+                $earnings[] = ['name' => 'Lembur', 'amount' => $overtimePay, 'proratable' => false, 'taxable' => true];
+
+                $overtimeSnapshot = [
+                    'method' => SalaryMaster::OVERTIME_SALARY_BAND,
+                    'basis' => round($fullBasic),
+                    'band_min_basic' => (float) $overtimeBand->min_basic,
+                    'hourly_rate' => $hourlyRate,
+                    'hours' => $overtimeHours,
+                    'requested_hours' => (float) $overtimeRecords->sum('hours'),
+                ];
+            }
+        } elseif (! $hasCustomOvertime && $overtimeRecords->isNotEmpty()) {
             $policy = OvertimeRules::policyFor($tenantId);
 
             // No component is flagged as overtime basis yet: fall back to the

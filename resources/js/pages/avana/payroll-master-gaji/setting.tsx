@@ -6,11 +6,7 @@ import SalaryMasterController from '@/actions/App/Http/Controllers/Avana/SalaryM
 import { DatePicker } from '@/components/avana/date-picker';
 import { AIcon, C, card, RupiahInput } from '@/lib/avana';
 
-type FlagKey =
-    | 'included'
-    | 'is_bpjs_exempt'
-    | 'is_prorate'
-    | 'is_kompensasi';
+type FlagKey = 'included' | 'is_bpjs_exempt' | 'is_prorate' | 'is_kompensasi';
 
 interface Component {
     id: number;
@@ -323,9 +319,7 @@ function BpjsProgramSection({
 
     return (
         <div style={{ ...card, padding: 18, marginBottom: 16 }}>
-            <div style={sectionTitle}>
-                BPJS — pilih program yang dihitung
-            </div>
+            <div style={sectionTitle}>BPJS — pilih program yang dihitung</div>
             <div
                 style={{
                     display: 'grid',
@@ -880,6 +874,15 @@ export default function MasterGajiSetting({
                                     }
                                     text="Flat"
                                 />
+                                <Radio
+                                    name="overtime_calc_method"
+                                    value="tabel_gaji"
+                                    current={form.data.overtime_calc_method}
+                                    onChange={(v) =>
+                                        form.setData('overtime_calc_method', v)
+                                    }
+                                    text="Tabel golongan gaji"
+                                />
                             </div>
                         </div>
 
@@ -1064,7 +1067,10 @@ function SalaryValidationPanel({
     const saveGrade = (employeeId: number, gradeId: string) =>
         router.post(
             SalaryMasterController.setEmployeeGrade(master.id).url,
-            { employee_id: employeeId, salary_grade_id: gradeId === '' ? null : Number(gradeId) },
+            {
+                employee_id: employeeId,
+                salary_grade_id: gradeId === '' ? null : Number(gradeId),
+            },
             {
                 preserveScroll: true,
                 onSuccess: () => toast.success('Grade karyawan disimpan'),
@@ -1081,20 +1087,42 @@ function SalaryValidationPanel({
         borderRadius: 999,
         fontSize: 11.5,
         fontWeight: 600,
-        color: isBreach(status) ? C.red : status === 'unknown' ? C.faint : C.green,
-        background: isBreach(status) ? '#FEF2F2' : status === 'unknown' ? C.surface : '#F0FDF4',
+        color: isBreach(status)
+            ? C.red
+            : status === 'unknown'
+              ? C.faint
+              : C.green,
+        background: isBreach(status)
+            ? '#FEF2F2'
+            : status === 'unknown'
+              ? C.surface
+              : '#F0FDF4',
     });
 
     return (
         <div style={{ ...card, padding: 18 }}>
             <div style={sectionTitle}>VALIDASI UMR &amp; SKALA UPAH</div>
-            <div style={{ fontSize: 12.5, color: C.faint, margin: '-6px 0 14px' }}>
-                Gaji pokok + tunjangan tetap dicek otomatis terhadap UMR cabang dan rentang grade.
+            <div
+                style={{
+                    fontSize: 12.5,
+                    color: C.faint,
+                    margin: '-6px 0 14px',
+                }}
+            >
+                Gaji pokok + tunjangan tetap dicek otomatis terhadap UMR cabang
+                dan rentang grade.
             </div>
             {salaryFloor !== null && (
-                <div style={{ fontSize: 12, color: C.muted, margin: '-8px 0 14px' }}>
-                    Payroll sudah final sampai periode sebelumnya — tanggal berlaku paling
-                    awal {salaryFloor}. Selisih periode yang sudah final dibayar lewat Rapel.
+                <div
+                    style={{
+                        fontSize: 12,
+                        color: C.muted,
+                        margin: '-8px 0 14px',
+                    }}
+                >
+                    Payroll sudah final sampai periode sebelumnya — tanggal
+                    berlaku paling awal {salaryFloor}. Selisih periode yang
+                    sudah final dibayar lewat Rapel.
                 </div>
             )}
             <div style={{ overflowX: 'auto' }}>
@@ -1138,7 +1166,8 @@ function SalaryValidationPanel({
                                         textAlign: 'center',
                                     }}
                                 >
-                                    Belum ada pegawai yang ditempel ke Master Gaji ini.
+                                    Belum ada pegawai yang ditempel ke Master
+                                    Gaji ini.
                                 </td>
                             </tr>
                         ) : (
@@ -1152,9 +1181,21 @@ function SalaryValidationPanel({
 
                                 return (
                                     <tr key={s.id}>
-                                        <td style={{ ...cell, fontWeight: 600, color: C.navy }}>
+                                        <td
+                                            style={{
+                                                ...cell,
+                                                fontWeight: 600,
+                                                color: C.navy,
+                                            }}
+                                        >
                                             {s.name}
-                                            <div style={{ fontSize: 11.5, fontWeight: 400, color: C.muted }}>
+                                            <div
+                                                style={{
+                                                    fontSize: 11.5,
+                                                    fontWeight: 400,
+                                                    color: C.muted,
+                                                }}
+                                            >
                                                 {s.branch ?? '—'}
                                             </div>
                                         </td>
@@ -1162,29 +1203,55 @@ function SalaryValidationPanel({
                                             <select
                                                 style={{ ...input, width: 150 }}
                                                 value={s.salary_grade_id ?? ''}
-                                                onChange={(e) => saveGrade(s.id, e.target.value)}
+                                                onChange={(e) =>
+                                                    saveGrade(
+                                                        s.id,
+                                                        e.target.value,
+                                                    )
+                                                }
                                             >
-                                                <option value="">— Belum diatur —</option>
+                                                <option value="">
+                                                    — Belum diatur —
+                                                </option>
                                                 {gradeOptions.map((g) => (
-                                                    <option key={g.id} value={g.id}>
+                                                    <option
+                                                        key={g.id}
+                                                        value={g.id}
+                                                    >
                                                         {g.label}
                                                     </option>
                                                 ))}
                                             </select>
                                         </td>
                                         <td style={cell}>
-                                            <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                                            <div
+                                                style={{
+                                                    display: 'flex',
+                                                    gap: 6,
+                                                    alignItems: 'center',
+                                                }}
+                                            >
                                                 <RupiahInput
-                                                    style={{ ...input, width: 130 }}
-                                                    placeholder={Math.round(s.basic).toLocaleString('id-ID')}
+                                                    style={{
+                                                        ...input,
+                                                        width: 130,
+                                                    }}
+                                                    placeholder={Math.round(
+                                                        s.basic,
+                                                    ).toLocaleString('id-ID')}
                                                     value={draft[s.id] ?? ''}
                                                     onChange={(rawDigits) =>
-                                                        setDraft((d) => ({ ...d, [s.id]: rawDigits }))
+                                                        setDraft((d) => ({
+                                                            ...d,
+                                                            [s.id]: rawDigits,
+                                                        }))
                                                     }
                                                 />
                                                 <button
                                                     type="button"
-                                                    onClick={() => saveSalary(s.id)}
+                                                    onClick={() =>
+                                                        saveSalary(s.id)
+                                                    }
                                                     style={{
                                                         display: 'inline-flex',
                                                         alignItems: 'center',
@@ -1195,14 +1262,21 @@ function SalaryValidationPanel({
                                                         cursor: 'pointer',
                                                     }}
                                                 >
-                                                    <AIcon name="save" size={14} color={C.primary} />
+                                                    <AIcon
+                                                        name="save"
+                                                        size={14}
+                                                        color={C.primary}
+                                                    />
                                                 </button>
                                             </div>
                                             <div style={{ marginTop: 5 }}>
                                                 <DatePicker
                                                     value={from[s.id] ?? ''}
                                                     onChange={(v) =>
-                                                        setFrom((d) => ({ ...d, [s.id]: v }))
+                                                        setFrom((d) => ({
+                                                            ...d,
+                                                            [s.id]: v,
+                                                        }))
                                                     }
                                                     placeholder="Berlaku mulai"
                                                     width={168}
@@ -1210,38 +1284,72 @@ function SalaryValidationPanel({
                                             </div>
                                             <div style={{ marginTop: 5 }}>
                                                 <input
-                                                    style={{ ...input, width: 168 }}
+                                                    style={{
+                                                        ...input,
+                                                        width: 168,
+                                                    }}
                                                     type="text"
                                                     placeholder="Alasan perubahan"
                                                     value={reason[s.id] ?? ''}
                                                     onChange={(e) =>
                                                         setReason((d) => ({
                                                             ...d,
-                                                            [s.id]: e.target.value,
+                                                            [s.id]:
+                                                                e.target.value,
                                                         }))
                                                     }
                                                 />
                                             </div>
-                                            <div style={{ fontSize: 11.5, color: C.muted, marginTop: 3 }}>
-                                                Rp {Math.round(s.basic).toLocaleString('id-ID')}
+                                            <div
+                                                style={{
+                                                    fontSize: 11.5,
+                                                    color: C.muted,
+                                                    marginTop: 3,
+                                                }}
+                                            >
+                                                Rp{' '}
+                                                {Math.round(
+                                                    s.basic,
+                                                ).toLocaleString('id-ID')}
                                                 {s.effective_from !== null && (
-                                                    <> · berlaku {s.effective_from}</>
+                                                    <>
+                                                        {' '}
+                                                        · berlaku{' '}
+                                                        {s.effective_from}
+                                                    </>
                                                 )}
                                             </div>
                                         </td>
                                         <td style={cell}>
-                                            Rp {Math.round(s.allowances).toLocaleString('id-ID')}
+                                            Rp{' '}
+                                            {Math.round(
+                                                s.allowances,
+                                            ).toLocaleString('id-ID')}
                                         </td>
-                                        <td style={{ ...cell, fontWeight: 600 }}>
-                                            Rp {Math.round(s.total).toLocaleString('id-ID')}
+                                        <td
+                                            style={{ ...cell, fontWeight: 600 }}
+                                        >
+                                            Rp{' '}
+                                            {Math.round(s.total).toLocaleString(
+                                                'id-ID',
+                                            )}
                                         </td>
                                         <td style={cell}>
                                             <span style={badge(s.umr_status)}>
                                                 {s.umr_label}
                                             </span>
                                             {s.umr_amount !== null && (
-                                                <div style={{ fontSize: 11.5, color: C.muted, marginTop: 3 }}>
-                                                    UMR Rp {Math.round(s.umr_amount).toLocaleString('id-ID')}
+                                                <div
+                                                    style={{
+                                                        fontSize: 11.5,
+                                                        color: C.muted,
+                                                        marginTop: 3,
+                                                    }}
+                                                >
+                                                    UMR Rp{' '}
+                                                    {Math.round(
+                                                        s.umr_amount,
+                                                    ).toLocaleString('id-ID')}
                                                 </div>
                                             )}
                                         </td>
@@ -1249,12 +1357,29 @@ function SalaryValidationPanel({
                                             <span style={badge(s.grade_status)}>
                                                 {s.grade_label}
                                             </span>
-                                            {s.grade_min !== null && s.grade_max !== null && (
-                                                <div style={{ fontSize: 11.5, color: C.muted, marginTop: 3 }}>
-                                                    Rp {Math.round(s.grade_min).toLocaleString('id-ID')} – Rp{' '}
-                                                    {Math.round(s.grade_max).toLocaleString('id-ID')}
-                                                </div>
-                                            )}
+                                            {s.grade_min !== null &&
+                                                s.grade_max !== null && (
+                                                    <div
+                                                        style={{
+                                                            fontSize: 11.5,
+                                                            color: C.muted,
+                                                            marginTop: 3,
+                                                        }}
+                                                    >
+                                                        Rp{' '}
+                                                        {Math.round(
+                                                            s.grade_min,
+                                                        ).toLocaleString(
+                                                            'id-ID',
+                                                        )}{' '}
+                                                        – Rp{' '}
+                                                        {Math.round(
+                                                            s.grade_max,
+                                                        ).toLocaleString(
+                                                            'id-ID',
+                                                        )}
+                                                    </div>
+                                                )}
                                         </td>
                                     </tr>
                                 );
