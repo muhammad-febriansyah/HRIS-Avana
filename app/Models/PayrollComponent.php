@@ -26,6 +26,22 @@ final class PayrollComponent extends Model
     public const BASIS_PER_ABSENT_DAY = 'per_absent_day';
 
     /**
+     * Paid for each day the employee clocked in on time for a rostered shift,
+     * at the rate of the band (on the component's tier table) their count of
+     * such days falls in — a meal allowance that rises with punctuality.
+     */
+    public const BASIS_PER_ON_TIME_DAY = 'per_on_time_day';
+
+    /** A band's figure is paid for each counted day. */
+    public const TIER_RATE_PER_DAY = 'per_day';
+
+    /** A band's figure is the month's sum, whatever the count inside the band. */
+    public const TIER_RATE_PER_MONTH = 'per_month';
+
+    /** @var list<string> */
+    public const TIER_RATE_MODES = [self::TIER_RATE_PER_DAY, self::TIER_RATE_PER_MONTH];
+
+    /**
      * Bases whose stored amount is a rate multiplied by a count from the
      * attendance record, not a month's money. They are never prorated, never
      * part of a fixed monthly wage, and never pre-filled for a month.
@@ -36,6 +52,7 @@ final class PayrollComponent extends Model
         self::BASIS_PER_PRESENT_DAY,
         self::BASIS_PER_OVERTIME_HOUR,
         self::BASIS_PER_ABSENT_DAY,
+        self::BASIS_PER_ON_TIME_DAY,
     ];
 
     protected $guarded = [];
@@ -50,6 +67,8 @@ final class PayrollComponent extends Model
             'basis_min' => 'decimal:2',
             'basis_max' => 'decimal:2',
             'basis_cut_off_day' => 'integer',
+            'tier_counts_late' => 'boolean',
+            'tier_requires_shift' => 'boolean',
         ];
     }
 
@@ -61,6 +80,12 @@ final class PayrollComponent extends Model
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
+    }
+
+    /** The rate bands of a Per Hari Tepat Waktu component, lowest first. */
+    public function tiers(): HasMany
+    {
+        return $this->hasMany(PayrollComponentTier::class)->orderBy('min_days');
     }
 
     public function salaryComponents(): HasMany

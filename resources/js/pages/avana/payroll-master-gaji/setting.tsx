@@ -13,6 +13,8 @@ interface Component {
     name: string;
     group: string;
     is_bpjs_base: boolean;
+    /** Paid from its tier table in Master Komponen; no nominal here. */
+    tiered: boolean;
     included: boolean;
     is_bpjs_exempt: boolean;
     amount: number;
@@ -64,7 +66,12 @@ function MembershipRow({
                 style={{ cursor: 'pointer' }}
             />
             <span style={{ flex: 1 }}>{c.name}</span>
-            {c.included && (
+            {c.included && c.tiered && (
+                <span style={{ fontSize: 12, color: C.muted }}>
+                    Nominal dari tabel jenjang (Master Komponen)
+                </span>
+            )}
+            {c.included && !c.tiered && (
                 <div
                     style={{
                         display: 'flex',

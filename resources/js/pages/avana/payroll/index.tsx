@@ -576,8 +576,12 @@ export default function AvanaPayroll({
                                         {isLocked ? (
                                             <a
                                                 href={
-                                                    PayrollController.bpjsFile()
-                                                        .url
+                                                    PayrollController.bpjsFile({
+                                                        query: {
+                                                            payroll_period_id:
+                                                                summary.period_id,
+                                                        },
+                                                    }).url
                                                 }
                                                 onClick={() =>
                                                     setExportOpen(false)
@@ -675,7 +679,15 @@ export default function AvanaPayroll({
                                                     onClick={() => {
                                                         setExportOpen(false);
                                                         downloadTransfer(
-                                                            `${PayrollController.transferFile().url}?bank=${bank}`,
+                                                            PayrollController.transferFile(
+                                                                {
+                                                                    query: {
+                                                                        bank,
+                                                                        payroll_period_id:
+                                                                            summary.period_id,
+                                                                    },
+                                                                },
+                                                            ).url,
                                                         );
                                                     }}
                                                     style={{

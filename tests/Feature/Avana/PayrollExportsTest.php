@@ -84,3 +84,30 @@ it('generates an annual 1721-A1 tax slip PDF', function (): void {
     $response->assertHeader('content-type', 'application/pdf');
     expect(substr($response->getContent(), 0, 4))->toBe('%PDF');
 });
+
+it('exports BPJS for the locked period on screen while a newer month is only calculated', function (): void {
+    // The next month has been run but not locked yet.
+    $next = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'NEXT-SPEC',
+        'name' => 'Bulan berikutnya',
+        'cycle' => 'monthly',
+        'start_date' => $this->period->end_date->copy()->addDay()->toDateString(),
+        'end_date' => $this->period->end_date->copy()->addDay()->endOfMonth()->toDateString(),
+        'status' => 'draft',
+    ]);
+    actingAs($this->admin)->post('spec-export/payroll/run', ['payroll_period_id' => $next->id])->assertSessionHas('success');
+
+    // The newest run is not locked, so the old resolver refused every export.
+    actingAs($this->admin)->get('spec-export/payroll/bpjs')->assertSessionHasErrors('payroll');
+
+    $response = actingAs($this->admin)->get('spec-export/payroll/bpjs?payroll_period_id='.$this->period->id);
+
+    $response->assertOk();
+    expect($response->streamedContent())->toContain('JHT (Karyawan)');
+
+    $transfer = actingAs($this->admin)->get('spec-export/payroll/transfer?bank=bca&payroll_period_id='.$this->period->id);
+
+    $transfer->assertOk();
+    expect($transfer->streamedContent())->toContain('No Rekening Tujuan');
+});
