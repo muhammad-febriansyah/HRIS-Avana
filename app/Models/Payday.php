@@ -14,6 +14,25 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 final class Payday extends Model
 {
+    /** Paid once a month, on a day of the month, from a monthly cut-off. */
+    public const CYCLE_MONTHLY = 'monthly';
+
+    /** Paid every week; the period's own dates and pay date stand. */
+    public const CYCLE_WEEKLY = 'weekly';
+
+    /** Paid every two weeks; the period's own dates and pay date stand. */
+    public const CYCLE_BIWEEKLY = 'biweekly';
+
+    /** @var list<string> */
+    public const CYCLES = [self::CYCLE_MONTHLY, self::CYCLE_WEEKLY, self::CYCLE_BIWEEKLY];
+
+    /** @var array<string, string> */
+    public const CYCLE_LABELS = [
+        self::CYCLE_MONTHLY => 'Bulanan',
+        self::CYCLE_WEEKLY => 'Mingguan',
+        self::CYCLE_BIWEEKLY => '2 Mingguan',
+    ];
+
     protected $guarded = [];
 
     protected function casts(): array
@@ -58,10 +77,24 @@ final class Payday extends Model
     }
 
     /**
+     * Whether the group is paid on a weekly or biweekly cycle, where the
+     * period itself states its dates and its pay date — a day of the month
+     * means nothing there.
+     */
+    public function isPaidByPeriod(): bool
+    {
+        return ($this->cycle ?? self::CYCLE_MONTHLY) !== self::CYCLE_MONTHLY;
+    }
+
+    /**
      * "Tanggal 25" / "Akhir bulan" for display.
      */
     public function payLabel(): string
     {
+        if ($this->isPaidByPeriod()) {
+            return 'Tanggal bayar periode';
+        }
+
         return $this->pay_mode === 'end_of_month' || $this->pay_day === null
             ? 'Akhir bulan'
             : 'Tanggal '.$this->pay_day;

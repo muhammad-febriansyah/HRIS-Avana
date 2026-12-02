@@ -72,6 +72,23 @@ final class Employee extends Model
         });
     }
 
+    /**
+     * Employees paid on a payroll cycle. An employee outside any payday group,
+     * or in one that never chose a cycle, is paid monthly.
+     */
+    public function scopeOnPayrollCycle(Builder $query, string $cycle): Builder
+    {
+        if ($cycle === Payday::CYCLE_MONTHLY) {
+            return $query->where(fn (Builder $inner) => $inner
+                ->whereNull('payday_id')
+                ->orWhereHas('payday', fn (Builder $payday) => $payday
+                    ->whereNull('cycle')
+                    ->orWhere('cycle', Payday::CYCLE_MONTHLY)));
+        }
+
+        return $query->whereHas('payday', fn (Builder $payday) => $payday->where('cycle', $cycle));
+    }
+
     public function scopeForTenant(Builder $query, int|string $tenantId): Builder
     {
         return $query->where('tenant_id', $tenantId);

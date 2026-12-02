@@ -8,10 +8,12 @@ interface Payday {
     id: number;
     code: string;
     name: string;
+    cycle: string;
+    cycle_label: string;
     pay_mode: string;
     pay_day: number | null;
     pay_label: string;
-    next_pay_date: string;
+    next_pay_date: string | null;
     cut_off_start_day: number | null;
     cut_off_end_day: number | null;
     cut_off_label: string | null;
@@ -109,6 +111,7 @@ export default function PayrollPayday({ paydays, employees }: Props) {
     const form = useForm({
         code: '',
         name: '',
+        cycle: 'monthly',
         pay_mode: 'date',
         pay_day: '25',
         cut_off_start_day: '',
@@ -198,7 +201,7 @@ export default function PayrollPayday({ paydays, employees }: Props) {
                     <div
                         style={{
                             display: 'grid',
-                            gridTemplateColumns: '0.8fr 1.4fr 1fr 0.7fr 0.7fr 0.7fr auto',
+                            gridTemplateColumns: '0.8fr 1.4fr 0.9fr 1fr 0.7fr 0.7fr 0.7fr auto',
                             gap: 12,
                             alignItems: 'end',
                         }}
@@ -224,6 +227,18 @@ export default function PayrollPayday({ paydays, employees }: Props) {
                             <FieldError message={form.errors.name} />
                         </div>
                         <div>
+                            <span style={label}>Siklus gaji</span>
+                            <select
+                                style={input}
+                                value={form.data.cycle}
+                                onChange={(e) => form.setData('cycle', e.target.value)}
+                            >
+                                <option value="monthly">Bulanan</option>
+                                <option value="weekly">Mingguan</option>
+                                <option value="biweekly">2 Mingguan</option>
+                            </select>
+                        </div>
+                        <div>
                             <span style={label}>Payday</span>
                             <select
                                 style={input}
@@ -241,8 +256,8 @@ export default function PayrollPayday({ paydays, employees }: Props) {
                                 type="number"
                                 min={1}
                                 max={31}
-                                disabled={form.data.pay_mode === 'end_of_month'}
-                                value={form.data.pay_mode === 'end_of_month' ? '' : form.data.pay_day}
+                                disabled={form.data.pay_mode === 'end_of_month' || form.data.cycle !== 'monthly'}
+                                value={form.data.pay_mode === 'end_of_month' || form.data.cycle !== 'monthly' ? '' : form.data.pay_day}
                                 onChange={(e) => form.setData('pay_day', e.target.value)}
                             />
                             <FieldError message={form.errors.pay_day} />
@@ -255,7 +270,8 @@ export default function PayrollPayday({ paydays, employees }: Props) {
                                 min={1}
                                 max={31}
                                 data-test="payday-cut-off-start"
-                                value={form.data.cut_off_start_day}
+                                disabled={form.data.cycle !== 'monthly'}
+                                value={form.data.cycle !== 'monthly' ? '' : form.data.cut_off_start_day}
                                 onChange={(e) => form.setData('cut_off_start_day', e.target.value)}
                             />
                             <FieldError message={form.errors.cut_off_start_day} />
@@ -268,7 +284,8 @@ export default function PayrollPayday({ paydays, employees }: Props) {
                                 min={1}
                                 max={31}
                                 data-test="payday-cut-off-end"
-                                value={form.data.cut_off_end_day}
+                                disabled={form.data.cycle !== 'monthly'}
+                                value={form.data.cycle !== 'monthly' ? '' : form.data.cut_off_end_day}
                                 onChange={(e) => form.setData('cut_off_end_day', e.target.value)}
                             />
                             <FieldError message={form.errors.cut_off_end_day} />
@@ -319,11 +336,16 @@ export default function PayrollPayday({ paydays, employees }: Props) {
                                                     {p.code}
                                                 </div>
                                             </td>
-                                            <td style={td}>{p.pay_label}</td>
-                                            <td style={{ ...td, color: C.muted }}>{p.next_pay_date}</td>
+                                            <td style={td}>
+                                                {p.pay_label}
+                                                <div style={{ fontSize: 12, color: C.muted }}>{p.cycle_label}</div>
+                                            </td>
+                                            <td style={{ ...td, color: C.muted }}>{p.next_pay_date ?? 'Ikut periode'}</td>
                                             <td style={td}>
                                                 {p.cut_off_label ?? (
-                                                    <span style={{ color: C.faint }}>Ikut Master Gaji</span>
+                                                    <span style={{ color: C.faint }}>
+                                                        {p.cycle === 'monthly' ? 'Ikut Master Gaji' : 'Tanggal periode'}
+                                                    </span>
                                                 )}
                                             </td>
                                             <td style={td}>{p.employees_count}</td>

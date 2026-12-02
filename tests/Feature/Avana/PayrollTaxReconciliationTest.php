@@ -186,6 +186,8 @@ it('does not count a re-run period twice in the year to date', function (): void
 });
 
 it('charges a weekly run on the calendar month, not on its own slice', function (): void {
+    putOnWeeklyPayday($this->employee);
+
     $week1 = periodFor($this->tenant, 'WK-2026-03-01', '2026-03-01', '2026-03-07', 'weekly', 'locked');
     priorPayslip($this->tenant, $this->employee, $week1, 10_000_000, 200_000, PayrollRun::STATUS_LOCKED);
 
@@ -205,6 +207,8 @@ it('charges a weekly run on the calendar month, not on its own slice', function 
 });
 
 it('reconciles only on the last weekly period of December', function (): void {
+    putOnWeeklyPayday($this->employee);
+
     fixedWage($this->employee, 10_000_000);
 
     $early = periodFor($this->tenant, 'WK-2026-12-01', '2026-12-01', '2026-12-07', 'weekly');

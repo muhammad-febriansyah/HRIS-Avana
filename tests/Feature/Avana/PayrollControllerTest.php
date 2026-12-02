@@ -609,6 +609,7 @@ it('ignores a salary row that only takes effect after the period', function (): 
 
 it('counts a late arrival as a worked day, like the rekap does', function (): void {
     $employee = Employee::forTenant($this->tenant->id)->whereNotNull('position_id')->orderBy('id')->firstOrFail();
+    putOnWeeklyPayday($employee);
 
     actingAs($this->admin)->post('spec-avana/payroll/periods', [
         'name' => 'Minggu Telat',
@@ -642,6 +643,7 @@ it('counts a late arrival as a worked day, like the rekap does', function (): vo
 
 it('scopes present-day pay to the weekly period window', function (): void {
     $employee = Employee::forTenant($this->tenant->id)->whereNotNull('position_id')->orderBy('id')->firstOrFail();
+    putOnWeeklyPayday($employee);
 
     $component = PayrollComponent::forTenant($this->tenant->id)->where('calc_basis', 'per_present_day')->first()
         ?? PayrollComponent::forTenant($this->tenant->id)->firstOrFail();
@@ -721,10 +723,12 @@ it('fines a late morning only in the week it happened, despite a monthly cut-off
     // A monthly "26 s.d. 25" cut-off: read over a weekly period it used to
     // reopen the whole month on every run.
     if ($cutOffSource === 'payday') {
+        // A cut-off left on a group that was later switched to weekly.
         $payday = Payday::create([
             'tenant_id' => $this->tenant->id,
             'code' => 'PD-WEEKLY-SPEC',
             'name' => 'Cut-off 26–25',
+            'cycle' => Payday::CYCLE_WEEKLY,
             'pay_mode' => 'date',
             'pay_day' => 28,
             'cut_off_start_day' => 26,
@@ -733,6 +737,7 @@ it('fines a late morning only in the week it happened, despite a monthly cut-off
         ]);
         $employee->update(['payday_id' => $payday->id]);
     } else {
+        putOnWeeklyPayday($employee);
         $master->update([
             'attendance_start_day' => 26,
             'attendance_end_day' => 25,

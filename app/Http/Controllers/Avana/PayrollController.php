@@ -928,6 +928,13 @@ class PayrollController extends Controller
             // rather than withholding these employees at Kategori A.
             $this->assertPtkpMapped($employees, $tenantId, $period);
 
+            if ($employees->isEmpty() && $this->periodCycle($period) !== Payday::CYCLE_MONTHLY) {
+                throw ValidationException::withMessages([
+                    'payroll' => 'Belum ada karyawan yang digaji '.strtolower(Payday::CYCLE_LABELS[$this->periodCycle($period)] ?? $period->cycle)
+                        .'. Atur siklus kelompoknya di Payroll → Mapping Payday, lalu masukkan karyawannya ke kelompok itu.',
+                ]);
+            }
+
             $employeeIds = $employees->pluck('id')->all();
             $run->items()->whereNotIn('employee_id', $employeeIds)->delete();
 
@@ -1134,6 +1141,7 @@ class PayrollController extends Controller
                     'present_days' => $pay['present_days'],
                     'absence' => $pay['absence'],
                     'absent_day_cuts' => $pay['absent_day_cuts'],
+                    'cycle_share' => $pay['cycle_share'],
                     'attendance_cut_off' => $pay['attendance_cut_off'],
                     'overtime_hours' => $pay['overtime_hours'],
                     'overtime' => $pay['overtime_snapshot'],
@@ -1308,8 +1316,11 @@ class PayrollController extends Controller
         // THR is exempt: it reads none of those, and its period deliberately
         // spans the whole year. Counting it here made a tenant that had once
         // generated THR unable to create any regular period at all.
+        // Periods of different cycles may share days: each pays a different
+        // set of employees (by their payday group), so nobody is paid twice.
         $overlapping = PayrollPeriod::forTenant($tenantId)
             ->regular()
+            ->where('cycle', $data['cycle'])
             ->whereNotNull('start_date')
             ->whereNotNull('end_date')
             ->whereDate('start_date', '<=', $data['end_date'])
@@ -1321,7 +1332,7 @@ class PayrollController extends Controller
                 'start_date' => 'Rentang ini beririsan dengan periode '
                     .($overlapping->name ?? $overlapping->code)
                     .' ('.$overlapping->start_date->format('d M Y').'–'.$overlapping->end_date->format('d M Y').'). '
-                    .'Satu hari kerja hanya boleh masuk satu periode payroll.',
+                    .'Satu hari kerja hanya boleh masuk satu periode payroll per siklus.',
             ]);
         }
 
@@ -3009,7 +3020,7 @@ class PayrollController extends Controller
                     $basicFollowsAttendance = true;
                 }
 
-                $this->collectComponent($component, $amount, $proratable, $earnings, $deductions, $basic, $overtimeBasis, $bpjsBasis, $hasBpjsBaseComponent, (bool) $masterComponent->is_bpjs_exempt);
+                $this->collectComponent($component, $amount, $proratable, $earnings, $deductions, $basic, $overtimeBasis, $bpjsBasis, $hasBpjsBaseComponent, (bool) $masterComponent->is_bpjs_exempt, ! ($masterComponent->is_prorate && $masterProrateFactor !== null));
             }
         }
 
@@ -3146,6 +3157,37 @@ class PayrollController extends Controller
             $bpjsBasis = round($bpjsBasis * $factor);
         }
 
+        // BPJS is a monthly contribution on a monthly wage, whatever the cycle.
+        $bpjsBasic = $basic;
+
+        // A weekly or biweekly period pays its share of the month's fixed
+        // money: the calendar days it covers in each month, over that month's
+        // length. The periods that tile a month add up to exactly one month.
+        $cycleShare = $this->cycleShare($period);
+
+        if ($cycleShare < 1.0) {
+            foreach ($earnings as $index => $row) {
+                if ($row['per_month'] ?? false) {
+                    $earnings[$index]['amount'] = round($row['amount'] * $cycleShare);
+                }
+            }
+
+            foreach ($deductions as $index => $row) {
+                if ($row['per_month'] ?? false) {
+                    $deductions[$index]['amount'] = round($row['amount'] * $cycleShare);
+                }
+            }
+
+            $basic = (float) array_sum(array_map(
+                static fn (array $row): float => ($row['is_basic'] ?? false) ? (float) $row['amount'] : 0.0,
+                $earnings,
+            ));
+        }
+
+        // Monthly obligations — BPJS and loan instalments — are charged once a
+        // month, in the period that opens it (the one holding the 1st).
+        $chargesMonthlyObligations = $this->opensItsMonth($period);
+
         // Statutory overtime pay (PP 35/2021): the basis is Gaji Pokok plus the
         // allowances checked into "Komponen Overtime", floored at 75% of monthly
         // earnings, divided by 173 for an hourly wage and multiplied per the
@@ -3241,7 +3283,9 @@ class PayrollController extends Controller
         }
 
         // Recurring loan installments deducted from take-home pay.
-        [$recurring, $loanIds] = $this->recurringDeductions($employee, $tenantId);
+        [$recurring, $loanIds] = $chargesMonthlyObligations
+            ? $this->recurringDeductions($employee, $tenantId)
+            : [[], []];
 
         foreach ($recurring as $line) {
             $deductions[] = $line;
@@ -3266,17 +3310,23 @@ class PayrollController extends Controller
         // The contribution base: the components flagged "ikut basis BPJS", or
         // the basic wage when nothing is flagged. An employee's separately
         // reported wage still overrides both, inside computeBpjs().
-        $bpjs = $this->computeBpjs(
+        $bpjs = $chargesMonthlyObligations ? $this->computeBpjs(
             $employee,
             $tenantId,
             match (true) {
                 $bpjsBasis > 0 => $bpjsBasis,
                 $hasBpjsBaseComponent => 0.0,
-                $basic > 0 => $basic,
+                $bpjsBasic > 0 => $bpjsBasic,
                 default => $gross,
             },
             $period->end_date,
-        );
+        ) : [
+            'employee' => 0.0,
+            'company' => 0.0,
+            'taxable_company' => 0.0,
+            'deductible_employee' => 0.0,
+            'snapshot' => ['charged_in_month_opening_period' => true],
+        ];
 
         // PMK 168/2023 counts the company's JKK/JKM/Kesehatan premium as the
         // employee's income, so it joins the TER base. A tenant whose payroll
@@ -3322,7 +3372,14 @@ class PayrollController extends Controller
                 static fn (array $row): array => ['name' => $row['name'], 'amount' => $row['amount']],
                 $earnings,
             ),
-            'deductions' => $deductions,
+            'deductions' => array_map(
+                static function (array $row): array {
+                    unset($row['per_month']);
+
+                    return $row;
+                },
+                $deductions,
+            ),
             'gross' => $gross,
             'deduction' => $deduction,
             'net' => $gross - $deduction,
@@ -3352,7 +3409,8 @@ class PayrollController extends Controller
             'payday_snapshot' => $payday !== null ? [
                 'name' => $payday->name,
                 'pay_label' => $payday->payLabel(),
-                'pay_date' => $period->end_date !== null
+                // A weekly group is paid on its period's own pay date.
+                'pay_date' => $period->end_date !== null && ! $payday->isPaidByPeriod()
                     ? $payday->payDateFor($period->end_date->copy())->toDateString()
                     : null,
                 'cut_off' => $payday->cutOffLabel(),
@@ -3361,6 +3419,9 @@ class PayrollController extends Controller
             'salary_sources' => $salarySources,
             'salary_master_id' => $effectiveMasterId,
             'proration_factor' => $factor,
+            // The share of a month's fixed money a weekly or biweekly period
+            // pays (1 for a monthly one).
+            'cycle_share' => round($cycleShare, 6),
             'loan_ids' => $loanIds,
             'basic' => $basic,
             'bpjs_employee' => $bpjs['employee'],
@@ -3378,6 +3439,59 @@ class PayrollController extends Controller
         ];
     }
 
+    /** The cycle a period pays: monthly unless it says otherwise. */
+    private function periodCycle(PayrollPeriod $period): string
+    {
+        return $period->cycle ?? Payday::CYCLE_MONTHLY;
+    }
+
+    /**
+     * The share of a month's fixed money a period pays: 1 for a monthly
+     * period, otherwise the calendar days it covers in each month over that
+     * month's length — 7/31 for a week of March, 2/31 + 5/30 for 30 March to
+     * 5 April. The periods that tile a month add up to exactly 1.
+     */
+    private function cycleShare(PayrollPeriod $period): float
+    {
+        if ($this->periodCycle($period) === Payday::CYCLE_MONTHLY
+            || $period->start_date === null
+            || $period->end_date === null) {
+            return 1.0;
+        }
+
+        $share = 0.0;
+        $cursor = $period->start_date->copy()->startOfDay();
+        $end = $period->end_date->copy()->startOfDay();
+
+        while ($cursor->lte($end)) {
+            $monthEnd = $cursor->copy()->endOfMonth()->startOfDay();
+            $sliceEnd = $monthEnd->lt($end) ? $monthEnd : $end;
+            $share += ($cursor->diffInDays($sliceEnd) + 1) / $cursor->daysInMonth;
+            $cursor = $sliceEnd->copy()->addDay();
+        }
+
+        // Unrounded: 7/31 of 3.100.000 must come out as 700.000, not a
+        // rupiah short because the share was cut to six places.
+        return $share;
+    }
+
+    /**
+     * Whether the period charges the month's BPJS and loan instalments: every
+     * monthly period, and the weekly or biweekly one holding the 1st of the
+     * month its end date falls in — fixed by the dates alone, so it does not
+     * depend on which weeks have been created yet.
+     */
+    private function opensItsMonth(PayrollPeriod $period): bool
+    {
+        if ($this->periodCycle($period) === Payday::CYCLE_MONTHLY
+            || $period->start_date === null
+            || $period->end_date === null) {
+            return true;
+        }
+
+        return $period->start_date->lte($period->end_date->copy()->startOfMonth());
+    }
+
     /**
      * Employees whose pay should be computed for the period: everyone active,
      * plus anyone whose resignation falls inside the period (final-month pay).
@@ -3391,10 +3505,13 @@ class PayrollController extends Controller
         $end = $period->end_date?->toDateString();
 
         if ($start === null || $end === null) {
-            return Employee::forTenant($tenantId)->where('status', 'active')->get();
+            return Employee::forTenant($tenantId)->where('status', 'active')->onPayrollCycle($this->periodCycle($period))->get();
         }
 
         return Employee::forTenant($tenantId)
+            // Only the employees paid on this period's cycle: a weekly crew is
+            // not in the monthly run, and office staff are not in a weekly one.
+            ->onPayrollCycle($this->periodCycle($period))
             // Joined on or before the period ends.
             ->where(fn ($query) => $query->whereNull('join_date')->orWhere('join_date', '<=', $end))
             // Did not leave before the period starts (so the final month is paid).
@@ -4564,11 +4681,17 @@ class PayrollController extends Controller
         float &$bpjsBasis,
         bool &$hasBpjsBaseComponent,
         bool $isBpjsExempt = false,
+        bool $perMonth = true,
     ): void {
         $isDeduction = $component->type === 'deduction' || $component->component_group === 'potongan';
 
+        // A month's money, as opposed to one counted from attendance or
+        // already scaled by the master's day rule: a weekly period pays its
+        // share of it.
+        $perMonth = $perMonth && ! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true);
+
         if ($isDeduction) {
-            $deductions[] = ['name' => (string) $component->name, 'amount' => $amount];
+            $deductions[] = ['name' => (string) $component->name, 'amount' => $amount, 'per_month' => $perMonth];
 
             return;
         }
@@ -4580,6 +4703,8 @@ class PayrollController extends Controller
             'amount' => $amount,
             'proratable' => $proratable,
             'taxable' => (bool) $component->is_taxable,
+            'per_month' => $perMonth,
+            'is_basic' => BasicWageComponent::matches($component->code),
         ];
 
         if (BasicWageComponent::matches($component->code)) {

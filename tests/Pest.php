@@ -8,6 +8,7 @@ use App\Models\Feature;
 use App\Models\JobLevel;
 use App\Models\OvertimeRequest;
 use App\Models\Partner;
+use App\Models\Payday;
 use App\Models\PayrollComponent;
 use App\Models\PayrollPeriod;
 use App\Models\Position;
@@ -171,6 +172,22 @@ function employeeCreatePayload(int $tenantId, array $overrides = []): array
  *
  * @param  array<string, mixed>  $flags
  */
+/**
+ * Put an employee in a payday group paid every week, so a weekly payroll
+ * period pays them (and a monthly one does not).
+ */
+function putOnWeeklyPayday(Employee $employee): Payday
+{
+    $payday = Payday::firstOrCreate(
+        ['tenant_id' => $employee->tenant_id, 'code' => 'PD-WEEKLY'],
+        ['name' => 'Mingguan', 'cycle' => Payday::CYCLE_WEEKLY, 'pay_mode' => 'date', 'is_active' => true],
+    );
+
+    $employee->update(['payday_id' => $payday->id]);
+
+    return $payday;
+}
+
 function giveMasterComponent(
     Employee $employee,
     PayrollComponent $component,
