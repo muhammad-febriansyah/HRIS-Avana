@@ -3,10 +3,12 @@
 use App\Models\Attendance;
 use App\Models\AttendancePolicy;
 use App\Models\Branch;
+use App\Models\FaceScanLog;
 use App\Models\User;
 use App\Models\WorkLocation;
 use App\Models\WorkLocationWifi;
 use Database\Seeders\AvanaDemoSeeder;
+use Inertia\Testing\AssertableInertia;
 
 /** The seeded Jakarta office the employee is assigned to (radius 150 m). */
 const OFFICE_LAT = -6.2146;
@@ -303,4 +305,73 @@ it('tells the app which location mode applies', function (): void {
         ->getJson('/api/v1/me/attendance/today')
         ->assertOk()
         ->assertJsonPath('requirements.location_mode', 'radius_or_wifi');
+});
+
+it('remembers the router a refused WiFi punch came from and offers it to HR', function (): void {
+    // Only the office IP is registered, and the phone reached the server over
+    // mobile data — the case where IP matching can never work.
+    setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_WIFI);
+    registerOfficeWifi($this->office, ['bssid' => null]);
+
+    ($this->clockIn)([
+        'latitude' => OFFICE_LAT,
+        'longitude' => OFFICE_LNG,
+        'wifi_ssid' => 'BASEMENT IT',
+        'wifi_bssid' => 'C4:6E:1F:AA:BB:CC',
+    ], '182.3.37.75')
+        ->assertStatus(422)
+        ->assertJsonPath('message', NOT_ON_WIFI);
+
+    $log = FaceScanLog::where('employee_id', $this->employee->id)
+        ->where('reason', FaceScanLog::REASON_NOT_ON_OFFICE_WIFI)
+        ->sole();
+
+    expect($log->metrics['wifi_bssid'])->toBe('c4:6e:1f:aa:bb:cc')
+        ->and($log->metrics['wifi_ssid'])->toBe('BASEMENT IT')
+        ->and($log->metrics['work_location_id'])->toBe($this->office->id)
+        ->and($log->ip_address)->toBe('182.3.37.75');
+
+    // HR sees it on the work location and adds it…
+    $admin = User::where('email', 'rina.a@nusantara.co.id')->firstOrFail();
+    $this->withoutVite();
+    $this->actingAs($admin)
+        ->get('/avana/perusahaan')
+        ->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->where("network.bssid_suggestions.{$this->office->id}.0.bssid", 'c4:6e:1f:aa:bb:cc')
+            ->where("network.bssid_suggestions.{$this->office->id}.0.ssid", 'BASEMENT IT')
+            ->where("network.bssid_suggestions.{$this->office->id}.0.employees", 1));
+
+    registerOfficeWifi($this->office, ['public_ip' => null, 'bssid' => 'c4:6e:1f:aa:bb:cc', 'ssid' => 'BASEMENT IT']);
+
+    // …and the same phone on the same mobile data now clocks in.
+    ($this->clockIn)([
+        'latitude' => OFFICE_LAT,
+        'longitude' => OFFICE_LNG,
+        'wifi_ssid' => 'BASEMENT IT',
+        'wifi_bssid' => 'C4:6E:1F:AA:BB:CC',
+    ], '182.3.37.75')->assertOk();
+
+    expect(($this->todayAttendance)()->location_verified_by)->toBe('wifi');
+});
+
+it('stops suggesting a router once it is registered', function (): void {
+    setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_WIFI);
+    registerOfficeWifi($this->office, ['bssid' => null]);
+
+    ($this->clockIn)([
+        'latitude' => OFFICE_LAT,
+        'longitude' => OFFICE_LNG,
+        'wifi_bssid' => OFFICE_BSSID,
+    ], '182.3.37.75')->assertStatus(422);
+
+    WorkLocationWifi::where('work_location_id', $this->office->id)->update(['bssid' => OFFICE_BSSID]);
+
+    $admin = User::where('email', 'rina.a@nusantara.co.id')->firstOrFail();
+    $this->withoutVite();
+    $this->actingAs($admin)
+        ->get('/avana/perusahaan')
+        ->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->missing("network.bssid_suggestions.{$this->office->id}"));
 });

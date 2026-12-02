@@ -29,6 +29,9 @@ class FaceScanLogger
         'threshold', 'elapsed_ms', 'fail_streak', 'error', 'face_count',
         'quality_passed', 'quality_reasons', 'model_version',
         'individual_similarities', 'detail',
+        // A punch refused for not being on the office WiFi.
+        'location_mode', 'work_location_id', 'distance_m', 'inside_radius',
+        'wifi_ssid', 'wifi_bssid',
     ];
 
     /**

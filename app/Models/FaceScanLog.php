@@ -43,6 +43,9 @@ final class FaceScanLog extends Model
      */
     public const OUTCOMES = ['ok', 'fail', 'blocked'];
 
+    /** A punch refused because the phone was not on a registered office WiFi. */
+    public const REASON_NOT_ON_OFFICE_WIFI = 'not_on_office_wifi';
+
     protected $guarded = [];
 
     protected function casts(): array

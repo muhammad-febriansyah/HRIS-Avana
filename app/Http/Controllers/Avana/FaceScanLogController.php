@@ -56,6 +56,7 @@ class FaceScanLogController extends Controller
         'face_missing' => 'Wajah tidak dikirim',
         'face_detected' => 'Wajah terdeteksi',
         'not_enrolled' => 'Belum mendaftarkan wajah',
+        'not_on_office_wifi' => 'Bukan WiFi kantor',
     ];
 
     /**

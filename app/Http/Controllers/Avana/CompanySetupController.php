@@ -8,6 +8,7 @@ use App\Models\Attendance;
 use App\Models\Branch;
 use App\Models\Company;
 use App\Models\Department;
+use App\Models\FaceScanLog;
 use App\Models\JobLevel;
 use App\Models\Position;
 use App\Models\Shift;
@@ -148,6 +149,7 @@ class CompanySetupController extends Controller
                 // office IP when they open the form while on the office WiFi.
                 'current_ip' => $request->ip(),
                 'ip_suggestions' => $this->officeIpSuggestions($tenantId),
+                'bssid_suggestions' => $this->officeBssidSuggestions($tenantId),
             ],
             'shifts' => Shift::forTenant($tenantId)
                 ->orderBy('name')
@@ -200,6 +202,69 @@ class CompanySetupController extends Controller
                 'punches' => (int) $row->getAttribute('punches'),
                 'employees' => (int) $row->getAttribute('employees'),
             ])->values()->all())
+            ->all();
+    }
+
+    /**
+     * Router BSSIDs employees' phones reported at each work location over the
+     * last 30 days, from punches that went through (on a WiFi-verified or
+     * in-radius clock-in) and from punches refused for not being on the
+     * office WiFi. The BSSID is the dependable way to recognise an office
+     * network, and the phone is the only place it can be read — this hands it
+     * to HR instead of asking them to find it. Already registered BSSIDs are
+     * left out.
+     *
+     * @return array<int, list<array{bssid: string, ssid: string|null, employees: int, seen: int}>>
+     */
+    private function officeBssidSuggestions(int $tenantId): array
+    {
+        $since = now()->subDays(self::IP_SUGGESTION_DAYS);
+
+        $registered = WorkLocationWifi::forTenant($tenantId)
+            ->whereNotNull('bssid')
+            ->get(['work_location_id', 'bssid'])
+            ->groupBy('work_location_id')
+            ->map(fn ($wifis) => $wifis->pluck('bssid')->all());
+
+        $punched = Attendance::query()
+            ->where('tenant_id', $tenantId)
+            ->whereNotNull('work_location_id')
+            ->whereNotNull('clock_in_wifi_bssid')
+            ->where('clock_in_at', '>=', $since)
+            ->get(['work_location_id', 'employee_id', 'clock_in_wifi_bssid', 'clock_in_wifi_ssid'])
+            ->map(fn (Attendance $row): array => [
+                'location' => (int) $row->work_location_id,
+                'employee' => (int) $row->employee_id,
+                'bssid' => WorkLocationWifi::normaliseBssid($row->clock_in_wifi_bssid),
+                'ssid' => $row->clock_in_wifi_ssid,
+            ]);
+
+        $refused = FaceScanLog::forTenant($tenantId)
+            ->where('reason', FaceScanLog::REASON_NOT_ON_OFFICE_WIFI)
+            ->where('created_at', '>=', $since)
+            ->get(['employee_id', 'metrics'])
+            ->map(fn (FaceScanLog $log): array => [
+                'location' => (int) ($log->metrics['work_location_id'] ?? 0),
+                'employee' => (int) $log->employee_id,
+                'bssid' => WorkLocationWifi::normaliseBssid($log->metrics['wifi_bssid'] ?? null),
+                'ssid' => $log->metrics['wifi_ssid'] ?? null,
+            ]);
+
+        return $punched->concat($refused)
+            ->filter(fn (array $row): bool => $row['location'] > 0 && $row['bssid'] !== null)
+            ->reject(fn (array $row): bool => in_array($row['bssid'], $registered->get($row['location'], []), true))
+            ->groupBy('location')
+            ->map(fn ($rows) => $rows->groupBy('bssid')
+                ->map(fn ($seen, string $bssid): array => [
+                    'bssid' => $bssid,
+                    'ssid' => $seen->pluck('ssid')->filter()->last(),
+                    'employees' => $seen->pluck('employee')->unique()->count(),
+                    'seen' => $seen->count(),
+                ])
+                ->sortByDesc('employees')
+                ->take(5)
+                ->values()
+                ->all())
             ->all();
     }
 

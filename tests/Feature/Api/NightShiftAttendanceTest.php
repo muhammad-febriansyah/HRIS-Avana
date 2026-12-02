@@ -428,3 +428,130 @@ it('leaves a forgotten clock-out behind once the next rostered shift is near', f
         ->and($night->status)->toBe('present')
         ->and(Attendance::where('employee_id', $this->employee->id)->whereDate('date', '2026-08-11')->value('status'))->toBe('present');
 });
+
+it('turns away a clock-in pressed at the end of a night shift that was never clocked in', function (): void {
+    $siang = Shift::create([
+        'tenant_id' => $this->employee->tenant_id,
+        'code' => 'SIANG-L', 'name' => 'Siang Sales',
+        'start_time' => '15:00:00', 'end_time' => '01:00:00',
+        'late_tolerance_minutes' => 10, 'status' => 'active',
+    ]);
+
+    foreach ([$this->night, '2026-08-11'] as $date) {
+        ShiftSchedule::create([
+            'tenant_id' => $this->employee->tenant_id,
+            'employee_id' => $this->employee->id,
+            'shift_id' => $siang->id,
+            'date' => $date,
+        ]);
+    }
+    Attendance::where('employee_id', $this->employee->id)->whereDate('date', '>=', $this->night)->delete();
+
+    $message = 'Shift Siang Sales semalam sudah selesai pukul 01:00. Absen masuk berikutnya dilakukan saat shift berikutnya dimulai. Jika semalam lupa absen, ajukan koreksi absensi.';
+
+    // The app says so before the camera opens.
+    Carbon::setTestNow(Carbon::parse('2026-08-11 01:05:00'));
+    ($this->auth)()->getJson('/api/v1/me/attendance/today')
+        ->assertOk()
+        ->assertJsonPath('requirements.clock_in_blocked_reason', $message);
+
+    // Forgot to clock in last night; the only button left is "in" at 01:05.
+    ($this->punch)('2026-08-11 01:05:41', 'in')
+        ->assertStatus(422)
+        ->assertJsonPath('message', $message);
+
+    expect(Attendance::where('employee_id', $this->employee->id)->whereDate('date', '2026-08-11')->exists())->toBeFalse();
+
+    // That afternoon's shift is still theirs to clock in to.
+    ($this->punch)('2026-08-11 14:50:00', 'in')->assertOk();
+
+    expect(Attendance::where('employee_id', $this->employee->id)->whereDate('date', '2026-08-11')->value('status'))->toBe('present');
+});
+
+it('lets a clock-in through after a night shift on a day nobody rostered', function (): void {
+    $siang = Shift::create([
+        'tenant_id' => $this->employee->tenant_id,
+        'code' => 'SIANG-U', 'name' => 'Siang Sales',
+        'start_time' => '15:00:00', 'end_time' => '01:00:00',
+        'late_tolerance_minutes' => 10, 'status' => 'active',
+    ]);
+    ShiftSchedule::create([
+        'tenant_id' => $this->employee->tenant_id,
+        'employee_id' => $this->employee->id,
+        'shift_id' => $siang->id,
+        'date' => $this->night,
+    ]);
+    Attendance::where('employee_id', $this->employee->id)->whereDate('date', '>=', $this->night)->delete();
+
+    ($this->punch)('2026-08-11 02:30:00', 'in')->assertOk();
+});
+
+it('closes a night shift that overran into a leave day', function (): void {
+    $sore = Shift::create([
+        'tenant_id' => $this->employee->tenant_id,
+        'code' => 'SORE-C', 'name' => 'Sore',
+        'start_time' => '15:00:00', 'end_time' => '01:00:00',
+        'late_tolerance_minutes' => 10, 'status' => 'active',
+    ]);
+    ShiftSchedule::create([
+        'tenant_id' => $this->employee->tenant_id,
+        'employee_id' => $this->employee->id,
+        'shift_id' => $sore->id,
+        'date' => $this->night,
+    ]);
+    Attendance::where('employee_id', $this->employee->id)->whereDate('date', '>=', $this->night)->delete();
+
+    ($this->punch)($this->night.' 15:02:00', 'in')->assertOk();
+
+    // The next day is an approved leave: its marker row has no clock-in.
+    Attendance::create([
+        'tenant_id' => $this->employee->tenant_id,
+        'employee_id' => $this->employee->id,
+        'branch_id' => $this->employee->branch_id,
+        'date' => '2026-08-11',
+        'status' => 'leave',
+        'late_minutes' => 0,
+        'work_minutes' => 0,
+    ]);
+
+    // Twenty minutes past the shift end, the app still offers clock-out…
+    Carbon::setTestNow(Carbon::parse('2026-08-11 01:20:00'));
+    ($this->auth)()->getJson('/api/v1/me/attendance/today')
+        ->assertOk()
+        ->assertJsonPath('data.next_action', 'out')
+        ->assertJsonPath('data.clock_in', '15:02');
+
+    // …and the clock-out closes last night, leaving the leave row alone.
+    ($this->punch)('2026-08-11 01:20:00', 'out')->assertOk();
+
+    expect(Attendance::where('employee_id', $this->employee->id)->whereDate('date', $this->night)->value('clock_out_at'))->not->toBeNull()
+        ->and(Attendance::where('employee_id', $this->employee->id)->whereDate('date', '2026-08-11')->value('status'))->toBe('leave');
+
+    // Once that night is closed, the leave day reads as the leave.
+    ($this->auth)()->getJson('/api/v1/me/attendance/today')
+        ->assertJsonPath('data.summary.status', 'leave');
+});
+
+it('accepts a night shift clock-in queued offline before midnight and synced after', function (): void {
+    ($this->rosterNight)();
+    Attendance::where('employee_id', $this->employee->id)->whereDate('date', '>=', $this->night)->delete();
+
+    Carbon::setTestNow(Carbon::parse('2026-08-11 00:10:00'));
+
+    ($this->auth)()->postJson('/api/v1/me/attendance/clock', [
+        'type' => 'in',
+        'latitude' => -6.2146,
+        'longitude' => 106.8451,
+        'clocked_at' => $this->night.' 22:01:00',
+    ])->assertOk();
+
+    expect(Attendance::where('employee_id', $this->employee->id)->whereDate('date', $this->night)->value('status'))->toBe('present');
+
+    // A day worker's yesterday stays a correction, not an offline sync.
+    ($this->auth)()->postJson('/api/v1/me/attendance/clock', [
+        'type' => 'in',
+        'latitude' => -6.2146,
+        'longitude' => 106.8451,
+        'clocked_at' => '2026-08-09 21:00:00',
+    ])->assertStatus(422)->assertJsonValidationErrors(['clocked_at']);
+});
