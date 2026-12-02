@@ -96,6 +96,8 @@ export function WifiSection({
         (suggestion) => suggestion.ip !== network.current_ip,
     );
 
+    const bssidSuggestions = network.bssid_suggestions?.[workLocationId] ?? [];
+
     const openNew = (prefill: Partial<WifiForm> = {}) => {
         form.clearErrors();
         form.setData({ ...EMPTY_FORM, ...prefill });
@@ -169,9 +171,86 @@ export function WifiSection({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12, color: C.faint, lineHeight: 1.5 }}>
                 Dipakai bila Kebijakan Absensi memakai verifikasi WiFi. Absen
-                cocok bila berasal dari IP publik kantor (semua perangkat) atau
-                BSSID router (app Android). Nama WiFi hanya label.
+                cocok bila berasal dari BSSID router (app Android, paling andal)
+                atau IP publik kantor. Nama WiFi hanya label.
             </div>
+
+            {bssidSuggestions.length > 0 && (
+                <div
+                    style={{
+                        ...boxStyle,
+                        background: 'rgba(37,71,249,.04)',
+                        borderColor: 'rgba(37,71,249,.25)',
+                    }}
+                >
+                    <div
+                        style={{
+                            fontSize: 12.5,
+                            fontWeight: 600,
+                            color: C.text,
+                            marginBottom: 8,
+                        }}
+                    >
+                        WiFi yang terbaca di HP karyawan di lokasi ini (30 hari)
+                    </div>
+                    <div
+                        style={{
+                            display: 'flex',
+                            flexDirection: 'column',
+                            gap: 6,
+                        }}
+                    >
+                        {bssidSuggestions.map((suggestion) => (
+                            <div
+                                key={suggestion.bssid}
+                                style={{
+                                    display: 'flex',
+                                    alignItems: 'center',
+                                    justifyContent: 'space-between',
+                                    gap: 10,
+                                    fontSize: 12.5,
+                                }}
+                            >
+                                <span>
+                                    <b>{suggestion.ssid ?? 'Tanpa nama'}</b>{' '}
+                                    <span
+                                        style={{
+                                            fontFamily: 'monospace',
+                                            color: C.muted,
+                                        }}
+                                    >
+                                        {suggestion.bssid}
+                                    </span>
+                                    <span style={{ color: C.muted }}>
+                                        {' '}
+                                        · {suggestion.employees} karyawan
+                                    </span>
+                                </span>
+                                <button
+                                    type="button"
+                                    style={primaryButton}
+                                    onClick={() =>
+                                        openNew({
+                                            ssid: suggestion.ssid ?? '',
+                                            bssid: suggestion.bssid,
+                                        })
+                                    }
+                                >
+                                    <AIcon name="plus" size={14} color="#fff" />
+                                    Tambahkan
+                                </button>
+                            </div>
+                        ))}
+                    </div>
+                    <div
+                        style={{ fontSize: 11.5, color: C.faint, marginTop: 8 }}
+                    >
+                        Dari absen di titik lokasi ini, termasuk yang ditolak
+                        karena WiFi belum terdaftar. Pastikan namanya memang
+                        WiFi kantor sebelum ditambahkan.
+                    </div>
+                </div>
+            )}
 
             {network.current_ip && !currentIpRegistered && (
                 <div

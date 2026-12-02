@@ -33,10 +33,19 @@ export interface IpSuggestion {
     employees: number;
 }
 
-/** The admin's own network plus office IP suggestions, per work location. */
+/** A router BSSID employees' phones reported at a work location. */
+export interface BssidSuggestion {
+    bssid: string;
+    ssid: string | null;
+    employees: number;
+    seen: number;
+}
+
+/** The admin's own network plus office IP/BSSID suggestions, per work location. */
 export interface NetworkInfo {
     current_ip: string | null;
     ip_suggestions: Record<number, IpSuggestion[]>;
+    bssid_suggestions: Record<number, BssidSuggestion[]>;
 }
 
 /** Relation option lists shared by the entity modals. */

@@ -31,6 +31,7 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use RuntimeException;
 
 /**
@@ -53,6 +54,12 @@ class AttendanceController extends Controller
      * still counts, with only a clock-in) instead of being offered again.
      */
     private const SHIFT_TAKEOVER_HOURS = 3;
+
+    /**
+     * How long after a night shift ends a clock-in is still read as that
+     * night, not as the start of a new day.
+     */
+    private const NIGHT_SHIFT_TAIL_HOURS = 3;
 
     /**
      * One wording whether the phone is on another network or the office has no
@@ -112,7 +119,7 @@ class AttendanceController extends Controller
                     ? $this->noShiftReason(
                         $employee,
                         Roster::workDateFor((int) $employee->tenant_id, (int) $employee->id, Carbon::now($zone)),
-                    )
+                    ) ?? $this->nightShiftTailReason($employee, Carbon::now($zone))
                     : null,
                 // So the app labels times with the clock they were taken on.
                 'timezone' => $zone,
@@ -228,7 +235,8 @@ class AttendanceController extends Controller
             // Original clock time for entries queued offline and synced later,
             // bounded to the same day. Past-day fixes go through the attendance
             // correction flow (manager-approved) so they leave an audit trail.
-            'clocked_at' => ['nullable', 'date', 'after_or_equal:'.now()->startOfDay()->toDateTimeString()],
+            // The bound itself is checked below, against the roster day.
+            'clocked_at' => ['nullable', 'date'],
             // A punch queued offline may carry no coordinates at all, or ones
             // captured when the queue finally reached the network rather than
             // when the employee actually clocked. Either way the fix cannot be
@@ -253,6 +261,18 @@ class AttendanceController extends Controller
 
         if ($clockedAt->isFuture()) {
             $clockedAt = Carbon::now($zone);
+        }
+
+        // Same day means the roster day, on the office's own clock: a night
+        // worker's 23:50 punch synced at 00:10 still belongs to tonight's
+        // shift, and must not be refused as yesterday's.
+        $now = Carbon::now($zone);
+        $earliest = Carbon::parse(Roster::workDateFor((int) $employee->tenant_id, (int) $employee->id, $now), $zone)->startOfDay();
+
+        if ($clockedAt->lessThan($earliest)) {
+            throw ValidationException::withMessages([
+                'clocked_at' => 'Absen offline dari hari sebelumnya tidak bisa dikirim. Ajukan koreksi absensi.',
+            ]);
         }
         $data['clocked_at'] = $clockedAt;
 
@@ -581,6 +601,10 @@ class AttendanceController extends Controller
             return response()->json(['message' => $blocked], 422);
         }
 
+        if (($blocked = $this->nightShiftTailReason($employee, $clockedAt)) !== null) {
+            return response()->json(['message' => $blocked], 422);
+        }
+
         $workMode = $data['work_mode'] ?? 'office';
 
         // Working from home is a claim the WFH approval has to back: without it,
@@ -763,6 +787,44 @@ class AttendanceController extends Controller
             : 'Anda belum punya jadwal shift hari ini, jadi belum bisa absen. Hubungi HR atau atasan untuk dibuatkan jadwal.';
     }
 
+    /**
+     * Why a clock-in just after a night shift ended is refused, or null.
+     *
+     * Someone who forgot to clock in for last night's shift opens the app at
+     * the end of it, finds only a clock-in button and presses it. That punch
+     * lands past the shift end, so it would open today's roster day at 01:05
+     * and the real arrival that afternoon would be refused as "sudah clock-in".
+     * Nobody starts a new day minutes after the last one ended, so until
+     * today's own shift is near, a clock-in in that tail is turned away and the
+     * missed night goes through an attendance correction instead.
+     *
+     * A day nobody rostered is left alone: there is no shift to protect.
+     */
+    private function nightShiftTailReason(Employee $employee, CarbonInterface $clockedAt): ?string
+    {
+        $tenantId = (int) $employee->tenant_id;
+        $previous = $clockedAt->copy()->subDay()->toDateString();
+        $night = Roster::shiftFor($tenantId, (int) $employee->id, $previous);
+
+        if ($night === null || ! Roster::crossesMidnight($night)) {
+            return null;
+        }
+
+        $end = $clockedAt->copy()->setTimeFromTimeString((string) $night->end_time);
+
+        if ($clockedAt->lessThanOrEqualTo($end) || $clockedAt->greaterThan($end->copy()->addHours(self::NIGHT_SHIFT_TAIL_HOURS))) {
+            return null;
+        }
+
+        if (Roster::scheduleFor($tenantId, (int) $employee->id, $clockedAt->toDateString()) === null
+            || $this->todaysShiftTakesOver($tenantId, (int) $employee->id, $clockedAt)) {
+            return null;
+        }
+
+        return 'Shift '.$night->name.' semalam sudah selesai pukul '.$end->format('H:i')
+            .'. Absen masuk berikutnya dilakukan saat shift berikutnya dimulai. Jika semalam lupa absen, ajukan koreksi absensi.';
+    }
+
     private function lateAgainstShift(Employee $employee, CarbonInterface $clockedAt, ?string $workDate = null): array
     {
         return Roster::evaluateFor($employee, $clockedAt, $workDate);
@@ -805,14 +867,16 @@ class AttendanceController extends Controller
             ->whereDate('date', $workDate)
             ->first();
 
-        if ($onWorkDate !== null) {
+        // A row with no clock-in (a leave or Alpa marker) is not a shift to
+        // close: the night before may still be open behind it.
+        if ($onWorkDate?->clock_in_at !== null) {
             return $onWorkDate;
         }
 
         // A forgotten clock-out stays forgotten once today.s shift is near:
         // closing it now would book a whole night as worked time.
         if ($this->todaysShiftTakesOver((int) $employee->tenant_id, (int) $employee->id, $clockedAt)) {
-            return null;
+            return $onWorkDate;
         }
 
         return Attendance::forTenant($employee->tenant_id)
@@ -821,7 +885,7 @@ class AttendanceController extends Controller
             ->whereNull('clock_out_at')
             ->where('clock_in_at', '>=', $clockedAt->copy()->subDay())
             ->orderByDesc('clock_in_at')
-            ->first();
+            ->first() ?? $onWorkDate;
     }
 
     /**
@@ -916,12 +980,66 @@ class AttendanceController extends Controller
         $bssid = $data['wifi_bssid'] ?? null;
         $ip = $request->ip();
 
-        return match ($mode) {
+        $result = match ($mode) {
             AttendancePolicy::LOCATION_MODE_WIFI => $this->wifiOnly($locations, $bssid, $ip),
             AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI => $this->radiusOrWifi($locations, $radius, $hasGps, $bssid, $ip),
             AttendancePolicy::LOCATION_MODE_RADIUS_AND_WIFI => $this->radiusAndWifi($radius, $bssid, $ip),
             default => $this->radiusOnly($radius),
         };
+
+        if ($result instanceof JsonResponse && $mode !== AttendancePolicy::LOCATION_MODE_RADIUS) {
+            $this->logWifiRefusal($request, $employee, $data, $mode, $locations, $radius, $result);
+        }
+
+        return $result;
+    }
+
+    /**
+     * Keep the network a refused WiFi punch came from.
+     *
+     * HR registers an office by its router's BSSID or public IP, and neither is
+     * something an admin can read off a laptop: the BSSID only shows on the
+     * phone, and a phone that falls back to mobile data reaches the server from
+     * the carrier's IP, not the office's. The refusal is where both are known,
+     * so it is logged with the office the employee was standing at, and the
+     * Lokasi Kerja form offers the BSSID back to HR.
+     *
+     * @param  array<string, mixed>  $data
+     * @param  Collection<int, WorkLocation>  $locations
+     * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}|null  $radius
+     */
+    private function logWifiRefusal(
+        Request $request,
+        Employee $employee,
+        array $data,
+        string $mode,
+        Collection $locations,
+        ?array $radius,
+        JsonResponse $refusal,
+    ): void {
+        // The office the punch was made at: the one whose radius it stood in,
+        // or the only one the employee may use. Anything else is a guess.
+        $locationId = match (true) {
+            $radius !== null && $radius['inside'] => $radius['location']->id,
+            $locations->count() === 1 => $locations->first()->id,
+            default => null,
+        };
+
+        $this->logFaceScan(
+            $request,
+            $employee,
+            'blocked',
+            FaceScanLog::REASON_NOT_ON_OFFICE_WIFI,
+            $refusal->getData(true)['message'] ?? null,
+            [
+                'location_mode' => $mode,
+                'work_location_id' => $locationId,
+                'distance_m' => $radius !== null ? round($radius['distance']) : null,
+                'inside_radius' => $radius['inside'] ?? null,
+                'wifi_ssid' => $data['wifi_ssid'] ?? null,
+                'wifi_bssid' => WorkLocationWifi::normaliseBssid($data['wifi_bssid'] ?? null),
+            ],
+        );
     }
 
     /**
@@ -1126,7 +1244,9 @@ class AttendanceController extends Controller
             ->whereDate('date', Roster::workDateFor($tenantId, $employeeId, $now))
             ->first();
 
-        if ($record !== null) {
+        // A leave or Alpa marker on the roster day has no clock-in; the night
+        // shift before it may still be open and wanting its clock-out.
+        if ($record?->clock_in_at !== null) {
             return $record;
         }
 
@@ -1138,7 +1258,7 @@ class AttendanceController extends Controller
         // Unless today.s own shift is about to start: the open punch is then
         // a forgotten clock-out, and today needs a clock-in, not that.
         if ($this->todaysShiftTakesOver($tenantId, $employeeId, $now)) {
-            return null;
+            return $record;
         }
 
         return Attendance::forTenant($tenantId)
@@ -1147,7 +1267,7 @@ class AttendanceController extends Controller
             ->whereNull('clock_out_at')
             ->where('clock_in_at', '>=', $now->copy()->subHours(self::OPEN_SHIFT_WINDOW_HOURS))
             ->orderByDesc('clock_in_at')
-            ->first();
+            ->first() ?? $record;
     }
 
     /**
