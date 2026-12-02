@@ -44,10 +44,12 @@ class PaydayController extends Controller
                 'id' => $payday->id,
                 'code' => $payday->code,
                 'name' => $payday->name,
+                'cycle' => $payday->cycle ?? Payday::CYCLE_MONTHLY,
+                'cycle_label' => Payday::CYCLE_LABELS[$payday->cycle ?? Payday::CYCLE_MONTHLY] ?? $payday->cycle,
                 'pay_mode' => $payday->pay_mode,
                 'pay_day' => $payday->pay_day,
                 'pay_label' => $payday->payLabel(),
-                'next_pay_date' => $payday->payDateFor($month)->toDateString(),
+                'next_pay_date' => $payday->isPaidByPeriod() ? null : $payday->payDateFor($month)->toDateString(),
                 'cut_off_start_day' => $payday->cut_off_start_day,
                 'cut_off_end_day' => $payday->cut_off_end_day,
                 'cut_off_label' => $payday->cutOffLabel(),
@@ -141,8 +143,13 @@ class PaydayController extends Controller
         $data = $request->validate([
             'code' => ['required', 'string', 'max:50', $code],
             'name' => ['required', 'string', 'max:255'],
+            'cycle' => ['sometimes', Rule::in(Payday::CYCLES)],
             'pay_mode' => ['required', Rule::in(['date', 'end_of_month'])],
-            'pay_day' => ['nullable', 'integer', 'min:1', 'max:31', 'required_if:pay_mode,date'],
+            'pay_day' => [
+                'nullable', 'integer', 'min:1', 'max:31',
+                Rule::requiredIf(fn (): bool => $request->input('pay_mode') === 'date'
+                    && in_array($request->input('cycle', Payday::CYCLE_MONTHLY), [null, Payday::CYCLE_MONTHLY], true)),
+            ],
             'cut_off_start_day' => ['nullable', 'integer', 'min:1', 'max:31', 'required_with:cut_off_end_day'],
             'cut_off_end_day' => [
                 'nullable', 'integer', 'min:1', 'max:31', 'required_with:cut_off_start_day',
@@ -151,15 +158,25 @@ class PaydayController extends Controller
             'description' => ['nullable', 'string', 'max:255'],
             'is_active' => ['required', 'boolean'],
         ], [
-            'pay_day.required_if' => 'Tanggal pembayaran wajib diisi untuk mode tanggal tetap.',
+            'pay_day.required' => 'Tanggal pembayaran wajib diisi untuk mode tanggal tetap.',
             'cut_off_start_day.required_with' => 'Cut-off harus punya tanggal awal dan akhir.',
             'cut_off_end_day.required_with' => 'Cut-off harus punya tanggal awal dan akhir.',
         ]);
+
+        $data['cycle'] ??= Payday::CYCLE_MONTHLY;
 
         // A group paid at month end has no fixed day; keep the column clean so
         // the label never contradicts the mode.
         if ($data['pay_mode'] === 'end_of_month') {
             $data['pay_day'] = null;
+        }
+
+        // A weekly or biweekly group is paid on its period's own dates: a day
+        // of the month and a monthly cut-off would only mislead.
+        if ($data['cycle'] !== Payday::CYCLE_MONTHLY) {
+            $data['pay_day'] = null;
+            $data['cut_off_start_day'] = null;
+            $data['cut_off_end_day'] = null;
         }
 
         return $data;
@@ -181,6 +198,11 @@ class PaydayController extends Controller
     {
         return function (string $attribute, mixed $value, Closure $fail) use ($request): void {
             if ($value === null || $value === '') {
+                return;
+            }
+
+            // A weekly or biweekly group drops its cut-off on save.
+            if (! in_array($request->input('cycle', Payday::CYCLE_MONTHLY), [null, Payday::CYCLE_MONTHLY], true)) {
                 return;
             }
 
