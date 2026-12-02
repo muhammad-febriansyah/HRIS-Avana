@@ -87,7 +87,7 @@ class AlignTaxBasis extends Command
             // a per-present-day or per-overtime-hour component changes with the
             // month, and the BPJS wage is meant to be the steady figure.
             $isVariable = $this->matchesVariable($label)
-                || in_array($component->calc_basis, ['per_present_day', 'per_overtime_hour'], true);
+                || in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true);
 
             $wantTaxable = ! $this->excluded($component, $excludeTax);
             $wantBpjsBase = ! $isVariable && ! $this->excluded($component, $excludeBpjs);

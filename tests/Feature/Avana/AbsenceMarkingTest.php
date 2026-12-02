@@ -525,4 +525,50 @@ describe('payroll', function (): void {
             ->skipped->toBe('gaji_pokok_mengikuti_kehadiran')
             ->amount->toEqual(0.0);
     });
+
+    /** The client's "potongan tidak masuk": a fixed rupiah per Alpa day, set per person. */
+    function perAbsentDayCut(object $ctx, float $rate): PayrollComponent
+    {
+        $component = PayrollComponent::create([
+            'tenant_id' => $ctx->tenant->id,
+            'code' => 'POT-TM',
+            'name' => 'Potongan Tidak Masuk',
+            'type' => 'deduction',
+            'component_group' => 'potongan',
+            'status' => 'active',
+            'calc_basis' => PayrollComponent::BASIS_PER_ABSENT_DAY,
+        ]);
+
+        giveMasterComponent($ctx->employee, $component, $rate);
+
+        return $component;
+    }
+
+    it('takes the per-person rate for each Alpa day instead of the proportional cut', function (): void {
+        perAbsentDayCut($this, 105_000);
+
+        $before = runAbsencePayroll($this);
+        markAbsentDays($this, 2);
+        $item = runAbsencePayroll($this);
+        $snapshot = $item->calculation_snapshot;
+        $names = collect($snapshot['deductions'])->pluck('name');
+
+        expect((float) collect($snapshot['deductions'])->firstWhere('name', 'Potongan Tidak Masuk')['amount'])->toBe(210_000.0)
+            ->and($names->filter(fn (string $name): bool => str_starts_with($name, 'Potongan Alpa')))->toBeEmpty()
+            ->and($snapshot['absence']['skipped'])->toBe('potongan_per_hari_alpa')
+            ->and($snapshot['absent_day_cuts'][0])->toMatchArray(['rate' => 105_000.0, 'days' => 2, 'amount' => 210_000.0])
+            // Pay never earned, like Potongan Alpa: off the PPh 21 base too.
+            ->and((float) $item->taxable_gross)->toBe((float) $before->taxable_gross - 210_000.0);
+    });
+
+    it('keeps the proportional cut for someone the company has not priced yet', function (): void {
+        perAbsentDayCut($this, 0);
+        markAbsentDays($this, 2);
+
+        $snapshot = runAbsencePayroll($this)->calculation_snapshot;
+
+        expect($snapshot['absence']['skipped'])->toBeNull()
+            ->and(collect($snapshot['deductions'])->firstWhere('name', 'Potongan Alpa (2 hari)'))->not->toBeNull()
+            ->and($snapshot['absent_day_cuts'])->toBe([]);
+    });
 });

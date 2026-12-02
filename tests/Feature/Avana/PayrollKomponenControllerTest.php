@@ -186,3 +186,34 @@ it('refuses a percentage of another percentage', function (): void {
         ])
         ->assertSessionHasErrors('percentage_of_component_id');
 });
+
+it('creates a Per Hari Alpa deduction component', function (): void {
+    actingAs($this->admin)
+        ->post(route('avana.payroll.komponen.component.store'), [
+            'code' => 'POT-TM',
+            'name' => 'Potongan Tidak Masuk',
+            'group' => 'potongan',
+            'calc_basis' => PayrollComponent::BASIS_PER_ABSENT_DAY,
+            'basis_type' => 'fixed',
+        ])
+        ->assertSessionHas('success');
+
+    $component = PayrollComponent::forTenant($this->tenant->id)->where('code', 'POT-TM')->firstOrFail();
+
+    expect($component->calc_basis)->toBe(PayrollComponent::BASIS_PER_ABSENT_DAY)
+        ->and($component->is_fixed)->toBeFalse();
+});
+
+it('refuses Per Hari Alpa on an earning component', function (): void {
+    actingAs($this->admin)
+        ->post(route('avana.payroll.komponen.component.store'), [
+            'code' => 'TJ-ALPA',
+            'name' => 'Tunjangan Alpa',
+            'group' => 'penerimaan',
+            'calc_basis' => PayrollComponent::BASIS_PER_ABSENT_DAY,
+            'basis_type' => 'fixed',
+        ])
+        ->assertSessionHasErrors('calc_basis');
+
+    expect(PayrollComponent::forTenant($this->tenant->id)->where('code', 'TJ-ALPA')->exists())->toBeFalse();
+});

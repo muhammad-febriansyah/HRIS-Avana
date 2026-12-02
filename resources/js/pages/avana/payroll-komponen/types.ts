@@ -1,6 +1,11 @@
 export type Category = 'pendapatan' | 'potongan' | 'pajak' | 'bpjs';
 export type CalcType =
-    'jumlah_tetap' | 'per_hari' | 'per_jam' | 'persentase' | 'rumus';
+    | 'jumlah_tetap'
+    | 'per_hari'
+    | 'per_jam'
+    | 'per_hari_alpa'
+    | 'persentase'
+    | 'rumus';
 
 export interface Option {
     id: number;

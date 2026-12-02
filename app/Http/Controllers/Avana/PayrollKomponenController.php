@@ -41,7 +41,7 @@ class PayrollKomponenController extends Controller
     /**
      * @var array<int, string>
      */
-    private const CALC_BASES = ['fixed', 'percentage', 'per_present_day', 'per_overtime_hour'];
+    private const CALC_BASES = ['fixed', 'percentage', ...PayrollComponent::ATTENDANCE_BASES];
 
     /**
      * @var array<int, string>
@@ -265,7 +265,7 @@ class PayrollKomponenController extends Controller
             return false;
         }
 
-        return ! in_array($data['calc_basis'] ?? null, ['per_present_day', 'per_overtime_hour'], true);
+        return ! in_array($data['calc_basis'] ?? null, PayrollComponent::ATTENDANCE_BASES, true);
     }
 
     public function destroyComponent(Request $request, PayrollComponent $component): RedirectResponse
@@ -307,6 +307,7 @@ class PayrollKomponenController extends Controller
             'percentage' => 'persentase',
             'per_present_day' => 'per_hari',
             'per_overtime_hour' => 'per_jam',
+            'per_absent_day' => 'per_hari_alpa',
             default => 'jumlah_tetap',
         };
     }
@@ -417,7 +418,16 @@ class PayrollKomponenController extends Controller
             'code' => ['nullable', 'string', 'max:255'],
             'name' => ['required', 'string', 'max:255'],
             'group' => ['required', Rule::in(self::GROUPS)],
-            'calc_basis' => ['required', Rule::in(self::CALC_BASES)],
+            // "Per Hari Alpa" takes money off for a day not worked, so it can
+            // only ever be a deduction.
+            'calc_basis' => [
+                'required',
+                Rule::in(self::CALC_BASES),
+                Rule::when(
+                    $request->input('group') !== 'potongan',
+                    [Rule::notIn([PayrollComponent::BASIS_PER_ABSENT_DAY])],
+                ),
+            ],
             'period_basis' => ['nullable', Rule::in(['berjalan', 'bulan_lalu'])],
             'is_taxable' => ['boolean'],
             'is_bpjs_base' => ['boolean'],
@@ -439,6 +449,8 @@ class PayrollKomponenController extends Controller
                     ->whereNull('deleted_at')
                     ->where(fn ($inner) => $inner->whereNull('calc_basis')->orWhere('calc_basis', '!=', 'percentage'))),
             ],
+        ], [
+            'calc_basis.not_in' => 'Per Hari Alpa hanya untuk komponen potongan.',
         ]);
     }
 
