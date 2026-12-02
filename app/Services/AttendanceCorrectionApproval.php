@@ -79,6 +79,7 @@ class AttendanceCorrectionApproval
                     $date,
                     $lockedCorrection->requested_clock_out,
                     $shift,
+                    $attendance->clock_in_at !== null ? Carbon::parse($attendance->clock_in_at) : null,
                 );
             }
 

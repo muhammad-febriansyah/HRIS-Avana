@@ -130,9 +130,12 @@ class AttendanceController extends Controller
                 $query->orderBy($sort, $direction)->paginate($this->perPage($request))->withQueryString(),
             );
 
+        // The cards follow the branch picked above the table, as the table
+        // and the "Belum Absen" count do; otherwise they add up to nothing.
         $statusCountQuery = Attendance::forTenant($tenantId)
             ->whereDate('date', '>=', $fromString)
-            ->whereDate('date', '<=', $toString);
+            ->whereDate('date', '<=', $toString)
+            ->when($filters['branch_id'], fn ($query, $branchId) => $query->where('branch_id', $branchId));
 
         $this->applyBranchScope($statusCountQuery, $request->user());
 

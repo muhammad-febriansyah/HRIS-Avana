@@ -307,3 +307,38 @@ it('will not let the web screen approve a swap the colleague has not agreed to',
 
     expect($swap->fresh()->status)->toBe(ShiftSwap::STATUS_AWAITING_PARTNER);
 });
+
+it('approves a swap where the colleague has no roster row that day', function (): void {
+    ShiftSchedule::where('employee_id', $this->partner->id)->whereDate('date', $this->date)->delete();
+
+    $swap = ($this->submit)();
+    ($this->as)($this->partnerToken)->postJson("/api/v1/me/shift-swaps/{$swap->id}/accept")->assertOk();
+
+    ($this->as)($this->managerToken)
+        ->postJson("/api/v1/mss/approvals/tukar_shift-{$swap->id}/act", ['action' => 'approve'])
+        ->assertOk();
+
+    $tenantId = (int) $swap->tenant_id;
+
+    // The colleague takes the morning; the requester gets the day off they traded for.
+    expect($swap->fresh()->status)->toBe(ShiftSwap::STATUS_APPROVED)
+        ->and((int) Roster::scheduleFor($tenantId, $this->partner->id, $this->date)->shift_id)->toBe($this->pagi->id)
+        ->and(Roster::scheduleFor($tenantId, $this->requester->id, $this->date)->shift_id)->toBeNull();
+});
+
+it('swaps what the roster holds when it was set to a day off after the request', function (): void {
+    $swap = ($this->submit)();
+    ($this->as)($this->partnerToken)->postJson("/api/v1/me/shift-swaps/{$swap->id}/accept")->assertOk();
+
+    // HR gave the colleague the day off before the manager decided.
+    ShiftSchedule::where('employee_id', $this->partner->id)->whereDate('date', $this->date)->update(['shift_id' => null]);
+
+    ($this->as)($this->managerToken)
+        ->postJson("/api/v1/mss/approvals/tukar_shift-{$swap->id}/act", ['action' => 'approve'])
+        ->assertOk();
+
+    $tenantId = (int) $swap->tenant_id;
+
+    expect((int) Roster::scheduleFor($tenantId, $this->partner->id, $this->date)->shift_id)->toBe($this->pagi->id)
+        ->and(Roster::scheduleFor($tenantId, $this->requester->id, $this->date)->shift_id)->toBeNull();
+});

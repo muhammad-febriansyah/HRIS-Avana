@@ -99,10 +99,12 @@ final class ShiftSwapApproval
         $tenantId = (int) $swap->tenant_id;
         $date = $swap->date;
 
-        $requesterShift = Roster::scheduleFor($tenantId, (int) $swap->requester_id, $date)->shift_id
-            ?? $swap->requester_shift_id;
-        $targetShift = Roster::scheduleFor($tenantId, (int) $swap->target_id, $date)->shift_id
-            ?? $swap->target_shift_id;
+        // A row with no shift is a day off HR set, and trades as one; only a
+        // missing row falls back to what was asked for.
+        $requesterSchedule = Roster::scheduleFor($tenantId, (int) $swap->requester_id, $date);
+        $targetSchedule = Roster::scheduleFor($tenantId, (int) $swap->target_id, $date);
+        $requesterShift = $requesterSchedule !== null ? $requesterSchedule->shift_id : $swap->requester_shift_id;
+        $targetShift = $targetSchedule !== null ? $targetSchedule->shift_id : $swap->target_shift_id;
 
         DB::transaction(function () use ($swap, $tenantId, $date, $requesterShift, $targetShift, $actorUserId): void {
             Roster::assign($tenantId, (int) $swap->requester_id, $date, $targetShift);
