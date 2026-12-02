@@ -18,6 +18,7 @@ use App\Models\TenantFeature;
 use App\Models\User;
 use App\Models\UserActivityLog;
 use App\Services\AbsenceMarker;
+use App\Services\HrAttendanceCorrection;
 use App\Support\TenantTime;
 use Database\Seeders\AvanaDemoSeeder;
 use Illuminate\Support\Carbon;
@@ -455,4 +456,45 @@ it('warns only when the locked period runs on the employee\'s own payroll cycle'
 
     correctDay($this, ['status' => 'absent'])
         ->assertSessionHas('warning', fn (string $message): bool => str_contains($message, 'WK-LOCK'));
+});
+
+it('keeps an early clock-in on the work date of a shift that crosses midnight', function (): void {
+    // Shift Siang Sales 15:00–01:00: the employee forgot to clock in, came ten
+    // minutes early and left a quarter past one the next morning.
+    $siang = Shift::create([
+        'tenant_id' => $this->tenant->id, 'code' => 'SIANG-FIX', 'name' => 'Shift Siang Sales',
+        'start_time' => '15:00:00', 'end_time' => '01:00:00',
+        'late_tolerance_minutes' => 10, 'status' => 'active',
+    ]);
+    ShiftSchedule::where('employee_id', $this->worker->id)->whereDate('date', HR_FIX_DATE)->update(['shift_id' => $siang->id]);
+
+    correctDay($this, ['status' => HrAttendanceCorrection::STATUS_PRESENT, 'clock_in' => '14:50', 'clock_out' => '01:15'])
+        ->assertSessionHas('success');
+
+    $day = workerDay($this);
+
+    expect($day->clock_in_at->format('Y-m-d H:i'))->toBe(HR_FIX_DATE.' 14:50')
+        ->and($day->clock_out_at->format('Y-m-d H:i'))->toBe('2026-11-12 01:15')
+        ->and($day->status)->toBe('present')
+        ->and((int) $day->late_minutes)->toBe(0)
+        ->and((int) $day->work_minutes)->toBe(625);
+});
+
+it('reads a late arrival on a shift that crosses midnight as late, not as the next morning', function (): void {
+    $siang = Shift::create([
+        'tenant_id' => $this->tenant->id, 'code' => 'SIANG-LATE', 'name' => 'Shift Siang Sales',
+        'start_time' => '15:00:00', 'end_time' => '01:00:00',
+        'late_tolerance_minutes' => 10, 'status' => 'active',
+    ]);
+    ShiftSchedule::where('employee_id', $this->worker->id)->whereDate('date', HR_FIX_DATE)->update(['shift_id' => $siang->id]);
+
+    correctDay($this, ['status' => HrAttendanceCorrection::STATUS_PRESENT, 'clock_in' => '15:40', 'clock_out' => '00:30'])
+        ->assertSessionHas('success');
+
+    $day = workerDay($this);
+
+    expect($day->clock_in_at->format('Y-m-d H:i'))->toBe(HR_FIX_DATE.' 15:40')
+        ->and($day->clock_out_at->format('Y-m-d H:i'))->toBe('2026-11-12 00:30')
+        ->and($day->status)->toBe('late')
+        ->and((int) $day->late_minutes)->toBe(40);
 });

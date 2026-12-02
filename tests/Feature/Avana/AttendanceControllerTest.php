@@ -3,6 +3,7 @@
 use App\Models\Attendance;
 use App\Models\AttendanceCorrection;
 use App\Models\AttendanceSelfie;
+use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\Role;
 use App\Models\Shift;
@@ -201,6 +202,31 @@ it('computes the status KPIs for the selected date with a grouped query', functi
             ->where('kpis.terlambat', 1)
             ->where('kpis.izin', 1)
             ->where('kpis.alpa', 1));
+});
+
+it('counts the status KPIs for the branch picked above the table only', function (): void {
+    $branches = Branch::forTenant($this->tenant->id)->take(2)->get();
+    $employees = Employee::forTenant($this->tenant->id)->take(2)->get();
+
+    foreach ([0, 1] as $i) {
+        Attendance::create([
+            'tenant_id' => $this->tenant->id,
+            'employee_id' => $employees[$i]->id,
+            'branch_id' => $branches[$i]->id,
+            'shift_id' => $this->shift->id,
+            'date' => attendanceTestDate(),
+            'late_minutes' => 0,
+            'work_minutes' => 0,
+            'status' => 'present',
+        ]);
+    }
+
+    actingAs($this->admin)
+        ->get(route('avana.absensi', ['date' => attendanceTestDate(), 'branch_id' => $branches[0]->id]))
+        ->assertOk()
+        ->assertInertia(fn (Assert $page) => $page
+            ->has('attendances.data', 1)
+            ->where('kpis.hadir', 1));
 });
 
 it('approves an attendance correction and syncs the linked attendance', function (): void {
