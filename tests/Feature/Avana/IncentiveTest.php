@@ -14,8 +14,11 @@ use App\Models\PayrollRunItem;
 use App\Models\PerformanceCycle;
 use App\Models\PerformanceReview;
 use App\Models\Role;
+use App\Models\Shift;
+use App\Models\ShiftSchedule;
 use App\Models\Tenant;
 use App\Models\User;
+use App\Support\PayrollAttendanceWindow;
 use Database\Seeders\AvanaDemoSeeder;
 use Illuminate\Support\Facades\Route;
 
@@ -461,4 +464,201 @@ it('refuses overlapping rule bands and overlapping assignments', function (): vo
             'effective_start_date' => $this->period->start_date->copy()->addMonth()->toDateString(),
         ])
         ->assertSessionHasErrors('effective_start_date');
+});
+
+/**
+ * The client's meal allowance: a per-day rate chosen by how many on-time days
+ * the employee reached in the period, worked out by the payroll run itself.
+ */
+function mealScheme(object $ctx, array $overrides = []): IncentiveScheme
+{
+    $component = PayrollComponent::create([
+        'tenant_id' => $ctx->tenant->id,
+        'code' => 'UM-SPEC',
+        'name' => 'Uang Makan Spec',
+        'type' => 'earning',
+        'component_group' => 'penerimaan',
+        'is_taxable' => true,
+        'status' => 'active',
+        'calc_basis' => 'fixed',
+        'basis_type' => 'fixed',
+    ]);
+
+    $scheme = IncentiveScheme::create(array_merge([
+        'tenant_id' => $ctx->tenant->id,
+        'code' => 'UM-TIM',
+        'name' => 'Uang Makan Tim',
+        'basis' => IncentiveScheme::BASIS_ON_TIME,
+        'payroll_component_id' => $component->id,
+        'effective_start_date' => $ctx->period->start_date->toDateString(),
+        'auto_on_payroll' => true,
+        'status' => 'active',
+    ], $overrides));
+
+    foreach ([[1, 10, 30_000], [11, 15, 35_000], [16, 20, 40_000], [21, 23, 45_000], [24, 31, 50_000]] as $sequence => [$min, $max, $rate]) {
+        $scheme->rules()->create([
+            'tenant_id' => $ctx->tenant->id,
+            'sequence' => $sequence + 1,
+            'min_value' => $min,
+            'max_value' => $max,
+            'amount_type' => 'per_unit',
+            'amount' => $rate,
+        ]);
+    }
+
+    return $scheme->fresh('rules');
+}
+
+/**
+ * Write attendance from the first day of the employee's payroll window: each
+ * entry is a status, and whether that day had a shift rostered.
+ *
+ * @param  list<array{0: string, 1: bool}>  $days
+ */
+function seedRosteredDays(object $ctx, array $days, int $offset = 0): void
+{
+    $shift = Shift::firstOrCreate(
+        ['tenant_id' => $ctx->tenant->id, 'code' => 'PAGI-SPEC'],
+        ['name' => 'Pagi 07–17', 'start_time' => '07:00:00', 'end_time' => '17:00:00', 'late_tolerance_minutes' => 5, 'status' => 'active'],
+    );
+
+    $start = Carbon\Carbon::parse(PayrollAttendanceWindow::forEmployee($ctx->employee, $ctx->period)['attendance'][0]);
+
+    foreach ($days as $index => [$status, $rostered]) {
+        $date = $start->copy()->addDays($offset + $index)->toDateString();
+
+        if ($rostered) {
+            ShiftSchedule::create([
+                'tenant_id' => $ctx->tenant->id,
+                'employee_id' => $ctx->employee->id,
+                'shift_id' => $shift->id,
+                'date' => $date,
+            ]);
+        }
+
+        Attendance::create([
+            'tenant_id' => $ctx->tenant->id,
+            'employee_id' => $ctx->employee->id,
+            'branch_id' => $ctx->employee->branch_id,
+            'date' => $date,
+            'status' => $status,
+            'shift_id' => $rostered ? $shift->id : null,
+        ]);
+    }
+}
+
+it('pays the meal allowance from on-time rostered days without a manual calculate or approval', function (): void {
+    Attendance::where('employee_id', $this->employee->id)->delete();
+    $scheme = mealScheme($this);
+    assignScheme($this, $scheme);
+
+    // 12 on time, 2 late, and 3 present days nobody rostered a shift for.
+    seedRosteredDays($this, [
+        ...array_fill(0, 12, ['present', true]),
+        ...array_fill(0, 2, ['late', true]),
+        ...array_fill(0, 3, ['present', false]),
+    ]);
+
+    $item = incentiveItem($this);
+    $row = IncentiveCalculation::where('incentive_scheme_id', $scheme->id)->firstOrFail();
+
+    // 12 on-time days land in the 11–15 band: 12 × Rp35.000.
+    expect((float) $row->measured_value)->toBe(12.0)
+        ->and((float) $row->amount)->toBe(420_000.0)
+        ->and($row->status)->toBe(IncentiveCalculation::STATUS_APPROVED)
+        ->and($row->approved_by)->toBeNull()
+        ->and($row->source_snapshot['automatic'])->toBeTrue()
+        ->and(incentiveLine($item, 'Uang Makan Spec'))->toBe(420_000.0);
+});
+
+it('rewrites an automatic meal allowance when attendance changes before the next run', function (): void {
+    Attendance::where('employee_id', $this->employee->id)->delete();
+    $scheme = mealScheme($this);
+    assignScheme($this, $scheme);
+    seedRosteredDays($this, array_fill(0, 12, ['present', true]));
+
+    incentiveItem($this);
+
+    // Four more on-time days reach the 16–20 band: 16 × Rp40.000.
+    seedRosteredDays($this, array_fill(0, 4, ['present', true]), 12);
+
+    $item = incentiveItem($this);
+
+    expect(IncentiveCalculation::where('incentive_scheme_id', $scheme->id)->count())->toBe(1)
+        ->and(incentiveLine($item, 'Uang Makan Spec'))->toBe(640_000.0);
+});
+
+it('leaves a meal allowance HR rejected alone on the next run', function (): void {
+    Attendance::where('employee_id', $this->employee->id)->delete();
+    $scheme = mealScheme($this);
+    assignScheme($this, $scheme);
+    seedRosteredDays($this, array_fill(0, 12, ['present', true]));
+
+    incentiveItem($this);
+    $row = IncentiveCalculation::where('incentive_scheme_id', $scheme->id)->firstOrFail();
+
+    actingAs($this->approver)
+        ->post(route('avana.payroll.insentif.reject'), ['calculation_ids' => [$row->id], 'reason' => 'Sanksi disiplin'])
+        ->assertSessionHas('success');
+
+    $item = incentiveItem($this);
+
+    expect($row->fresh()->status)->toBe(IncentiveCalculation::STATUS_REJECTED)
+        ->and(incentiveLine($item, 'Uang Makan Spec'))->toBe(0.0);
+});
+
+it('stops paying an automatic allowance once the assignment ends', function (): void {
+    Attendance::where('employee_id', $this->employee->id)->delete();
+    $scheme = mealScheme($this);
+    $assignment = assignScheme($this, $scheme);
+    seedRosteredDays($this, array_fill(0, 12, ['present', true]));
+
+    incentiveItem($this);
+    $assignment->update(['status' => 'inactive']);
+
+    $item = incentiveItem($this);
+
+    expect(IncentiveCalculation::where('incentive_scheme_id', $scheme->id)->count())->toBe(0)
+        ->and(incentiveLine($item, 'Uang Makan Spec'))->toBe(0.0);
+});
+
+it('leaves a scheme without the automatic switch to the manual review', function (): void {
+    Attendance::where('employee_id', $this->employee->id)->delete();
+    $scheme = mealScheme($this, ['auto_on_payroll' => false]);
+    assignScheme($this, $scheme);
+    seedRosteredDays($this, array_fill(0, 12, ['present', true]));
+
+    $item = incentiveItem($this);
+
+    expect(IncentiveCalculation::where('incentive_scheme_id', $scheme->id)->count())->toBe(0)
+        ->and(incentiveLine($item, 'Uang Makan Spec'))->toBe(0.0);
+});
+
+it('refuses the automatic switch on a basis somebody has to type in', function (): void {
+    actingAs($this->admin)
+        ->post(route('avana.payroll.insentif.skema.store'), [
+            'code' => 'INS-MANUAL',
+            'name' => 'Bonus Manual',
+            'basis' => IncentiveScheme::BASIS_MANUAL,
+            'effective_start_date' => $this->period->start_date->toDateString(),
+            'auto_on_payroll' => true,
+            'status' => 'active',
+        ])
+        ->assertSessionHasErrors('auto_on_payroll');
+
+    expect(IncentiveScheme::where('code', 'INS-MANUAL')->exists())->toBeFalse();
+});
+
+it('warns about employees on an on-time scheme with no shift rostered', function (): void {
+    Attendance::where('employee_id', $this->employee->id)->delete();
+    ShiftSchedule::where('employee_id', $this->employee->id)->delete();
+    assignScheme($this, mealScheme($this));
+
+    actingAs($this->admin)
+        ->get(route('avana.payroll.insentif', ['period' => $this->period->id]))
+        ->assertOk()
+        ->assertInertia(fn ($page) => $page
+            ->where('unscheduled.0.scheme', 'Uang Makan Tim')
+            ->where('unscheduled.0.employees', [$this->employee->full_name])
+            ->etc());
 });

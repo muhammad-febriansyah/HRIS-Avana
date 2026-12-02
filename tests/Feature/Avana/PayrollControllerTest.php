@@ -6,6 +6,7 @@ use App\Models\AttendancePenalty;
 use App\Models\AttendancePenaltyRule;
 use App\Models\Employee;
 use App\Models\EmployeeSalaryComponent;
+use App\Models\Payday;
 use App\Models\PayrollComponent;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
@@ -677,3 +678,104 @@ it('scopes present-day pay to the weekly period window', function (): void {
 
     expect($item->calculation_snapshot['present_days'])->toBe(2);
 });
+
+/**
+ * Run each weekly period of the list and return the employee's payslip per
+ * period code.
+ *
+ * @param  list<array{0: string, 1: string, 2: string}>  $weeks
+ * @return array<string, PayrollRunItem>
+ */
+function runWeeklyPeriods(User $admin, Employee $employee, array $weeks): array
+{
+    $items = [];
+
+    foreach ($weeks as [$code, $start, $end]) {
+        $period = PayrollPeriod::create([
+            'tenant_id' => $employee->tenant_id,
+            'code' => $code,
+            'name' => $code,
+            'cycle' => 'weekly',
+            'start_date' => $start,
+            'end_date' => $end,
+            'status' => 'draft',
+        ]);
+
+        actingAs($admin)
+            ->post('spec-avana/payroll/run', ['payroll_period_id' => $period->id])
+            ->assertSessionHas('success');
+
+        $items[$code] = PayrollRunItem::where('payroll_period_id', $period->id)
+            ->where('employee_id', $employee->id)
+            ->latest('id')
+            ->firstOrFail();
+    }
+
+    return $items;
+}
+
+it('fines a late morning only in the week it happened, despite a monthly cut-off', function (string $cutOffSource): void {
+    $employee = Employee::forTenant($this->tenant->id)->whereNotNull('position_id')->orderBy('id')->firstOrFail();
+    $master = giveMasterComponent($employee, payrollComponent($this->tenant->id, 'BASIC'), 2_000_000);
+
+    // A monthly "26 s.d. 25" cut-off: read over a weekly period it used to
+    // reopen the whole month on every run.
+    if ($cutOffSource === 'payday') {
+        $payday = Payday::create([
+            'tenant_id' => $this->tenant->id,
+            'code' => 'PD-WEEKLY-SPEC',
+            'name' => 'Cut-off 26–25',
+            'pay_mode' => 'date',
+            'pay_day' => 28,
+            'cut_off_start_day' => 26,
+            'cut_off_end_day' => 25,
+            'is_active' => true,
+        ]);
+        $employee->update(['payday_id' => $payday->id]);
+    } else {
+        $master->update([
+            'attendance_start_day' => 26,
+            'attendance_end_day' => 25,
+            'overtime_start_day' => 26,
+            'overtime_end_day' => 25,
+        ]);
+    }
+
+    AttendancePenaltyRule::create([
+        'tenant_id' => $this->tenant->id,
+        'violation_type' => 'late',
+        'min_minutes' => 10,
+        'max_minutes' => 30,
+        'penalty_type' => 'deduction',
+        'amount' => 20000,
+        'is_active' => true,
+    ]);
+
+    Attendance::where('employee_id', $employee->id)->delete();
+    Attendance::create([
+        'tenant_id' => $this->tenant->id,
+        'employee_id' => $employee->id,
+        'branch_id' => $employee->branch_id,
+        'date' => '2026-03-10',
+        'status' => 'late',
+        'late_minutes' => 20,
+    ]);
+
+    $items = runWeeklyPeriods($this->admin, $employee, [
+        ['WK-SPEC-1', '2026-03-02', '2026-03-08'],
+        ['WK-SPEC-2', '2026-03-09', '2026-03-15'],
+        ['WK-SPEC-3', '2026-03-16', '2026-03-22'],
+    ]);
+
+    $fineOf = fn (PayrollRunItem $item): ?int => collect($item->calculation_snapshot['deductions'] ?? [])
+        ->firstWhere('name', 'Denda Absensi')['amount'] ?? null;
+
+    expect($fineOf($items['WK-SPEC-1']))->toBeNull();
+    expect($fineOf($items['WK-SPEC-2']))->toBe(20000);
+    expect($fineOf($items['WK-SPEC-3']))->toBeNull();
+
+    // The worked day is counted once too, in its own week.
+    expect($items['WK-SPEC-1']->calculation_snapshot['present_days'])->toBe(0);
+    expect($items['WK-SPEC-2']->calculation_snapshot['present_days'])->toBe(1);
+    expect($items['WK-SPEC-3']->calculation_snapshot['present_days'])->toBe(0);
+})->with(['payday', 'master_gaji']);

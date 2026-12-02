@@ -34,11 +34,13 @@ use App\Models\SalaryRapel;
 use App\Models\TaxProfile;
 use App\Models\Tenant;
 use App\Models\UmrRate;
+use App\Services\IncentiveCalculator;
 use App\Services\OvertimePayableHours;
 use App\Services\SalaryMasterAssignment;
 use App\Support\AttendanceFines;
 use App\Support\BasicWageComponent;
 use App\Support\OvertimeRules;
+use App\Support\PayrollAttendanceWindow;
 use App\Support\Pph21Calculator;
 use App\Support\Pph21Ter;
 use App\Support\TaxForm1721;
@@ -113,7 +115,10 @@ class PayrollController extends Controller
         'jkm' => 'JKM (Karyawan)',
     ];
 
-    public function __construct(private readonly OvertimePayableHours $overtimeHoursVerifier) {}
+    public function __construct(
+        private readonly OvertimePayableHours $overtimeHoursVerifier,
+        private readonly IncentiveCalculator $incentiveCalculator,
+    ) {}
 
     /**
      * Display the payroll dashboard as its own read-only feature page.
@@ -904,6 +909,11 @@ class PayrollController extends Controller
             $employeeIds = $employees->pluck('id')->all();
             $run->items()->whereNotIn('employee_id', $employeeIds)->delete();
 
+            // Rule-based incentives flagged "hitung otomatis saat payroll" (a
+            // meal allowance tiered by on-time days) are worked out here, over
+            // the same attendance the payslips are about to read.
+            $this->incentiveCalculator->calculateForPayroll($tenantId, $period, $employeeIds, (int) $request->user()->id);
+
             $totals = ['gross' => 0.0, 'deduction' => 0.0, 'tax' => 0.0, 'net' => 0.0, 'count' => 0];
 
             foreach ($employees as $employee) {
@@ -1006,6 +1016,8 @@ class PayrollController extends Controller
             }
 
             $this->assertPtkpMapped($employees, $tenantId, $period);
+
+            $this->incentiveCalculator->calculateForPayroll($tenantId, $period, $employees->pluck('id')->all(), (int) $request->user()->id);
 
             foreach ($employees as $employee) {
                 $this->writeRunItem($run, $employee, $period, $tenantId);
@@ -2645,20 +2657,11 @@ class PayrollController extends Controller
         $overtimeRecords = collect();
         $attendanceRange = null;
 
-        if ($period->start_date !== null && $period->end_date !== null) {
-            $paydayRange = $payday?->cut_off_start_day !== null && $payday?->cut_off_end_day !== null
-                ? $this->masterDateRange($period, $payday->cut_off_start_day, $payday->cut_off_end_day, null)
-                : null;
+        $windows = PayrollAttendanceWindow::resolve($period, $master, $payday);
 
-            $attendanceRange = $paydayRange
-                ?? ($master?->attendance_start_day !== null && $master?->attendance_end_day !== null
-                    ? $this->masterDateRange($period, $master->attendance_start_day, $master->attendance_end_day, $master->attendance_period)
-                    : [$period->start_date->toDateString(), $period->end_date->toDateString()]);
-
-            $overtimeRange = $paydayRange
-                ?? ($master?->overtime_start_day !== null && $master?->overtime_end_day !== null
-                    ? $this->masterDateRange($period, $master->overtime_start_day, $master->overtime_end_day, $master->overtime_period)
-                    : $attendanceRange);
+        if ($windows !== null) {
+            $attendanceRange = $windows['attendance'];
+            $overtimeRange = $windows['overtime'];
 
             // Late is still a worked day — the reports and the rekap have
             // always counted it as hadir, and the late fine is the intended
@@ -3426,36 +3429,6 @@ class PayrollController extends Controller
             : BasicWageComponent::for($tenantId);
 
         return $this->componentOperandValue($reference, $employee, $tenantId, $on);
-    }
-
-    /**
-     * Resolve a Master Gaji periode range (e.g. "25 s.d 24") into concrete
-     * dates for the payroll month. The end day sits in the payroll month; a
-     * start day greater than the end day opens the window in the previous
-     * month. "Bulan Lalu" shifts the whole window back one month.
-     *
-     * @return array{0: string, 1: string}
-     */
-    private function masterDateRange(PayrollPeriod $period, int $startDay, int $endDay, ?string $mode): array
-    {
-        $anchor = ($period->end_date ?? $period->start_date ?? Carbon::now())->copy();
-
-        $end = $anchor->copy()->day(min($endDay, $anchor->daysInMonth));
-
-        if ($startDay > $endDay) {
-            $prev = $anchor->copy()->subMonthNoOverflow();
-            $start = $prev->day(min($startDay, $prev->daysInMonth));
-        } else {
-            $start = $anchor->copy()->day(min($startDay, $anchor->daysInMonth));
-        }
-
-        if ($mode === 'bulan_lalu') {
-            // Reassign — the app's date casts are immutable, so bare mutators no-op.
-            $start = $start->subMonthNoOverflow();
-            $end = $end->subMonthNoOverflow();
-        }
-
-        return [$start->toDateString(), $end->toDateString()];
     }
 
     /**

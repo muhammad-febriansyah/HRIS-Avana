@@ -10,6 +10,7 @@ use App\Models\IncentiveRule;
 use App\Models\IncentiveScheme;
 use App\Models\PayrollPeriod;
 use App\Models\PerformanceReview;
+use App\Support\PayrollAttendanceWindow;
 use App\Support\SalaryCompliance;
 use Illuminate\Support\Collection;
 
@@ -27,14 +28,27 @@ final class IncentiveCalculator
     /**
      * Compute (or recompute) a scheme's incentives for a period.
      *
+     * `$automatic` is the payroll run working out a scheme flagged "hitung
+     * otomatis saat payroll": its rows are approved as they are written — the
+     * run's own approval is the sign-off — and rewritten on every run, so an
+     * attendance correction reaches the payslip. A row a person has already
+     * acted on (submitted, approved by hand, rejected, locked) is theirs and
+     * is left alone. `$onlyEmployeeIds` narrows the pass to the employees a
+     * run is computing.
+     *
+     * @param  list<int>|null  $onlyEmployeeIds
      * @return array{created: int, updated: int, skipped: int}
      */
-    public function calculate(IncentiveScheme $scheme, PayrollPeriod $period, ?int $actorId = null): array
+    public function calculate(IncentiveScheme $scheme, PayrollPeriod $period, ?int $actorId = null, bool $automatic = false, ?array $onlyEmployeeIds = null): array
     {
         $result = ['created' => 0, 'updated' => 0, 'skipped' => 0];
         $on = $period->end_date ?? $period->start_date;
 
         $employees = $this->assignedEmployees($scheme, $period);
+
+        if ($onlyEmployeeIds !== null) {
+            $employees = $employees->whereIn('id', $onlyEmployeeIds)->values();
+        }
 
         foreach ($employees as $employee) {
             $existing = IncentiveCalculation::query()
@@ -46,13 +60,14 @@ final class IncentiveCalculator
             // Approved and locked rows are decisions somebody signed; a
             // recalculation leaves them alone rather than quietly restating
             // what was already agreed.
-            if ($existing !== null && ! in_array($existing->status, [IncentiveCalculation::STATUS_DRAFT, IncentiveCalculation::STATUS_REJECTED], true)) {
+            if ($existing !== null && ! $this->isRewritable($existing, $automatic)) {
                 $result['skipped']++;
 
                 continue;
             }
 
-            $measured = $this->measure($scheme, $employee, $period);
+            $window = $this->measurementWindow($scheme, $employee, $period);
+            $measured = $this->measure($scheme, $employee, $period, $window);
             [$amount, $rule] = $this->amountFor($scheme, $employee, $measured);
 
             $amount = $this->prorate($scheme, $employee, $period, $amount);
@@ -72,6 +87,8 @@ final class IncentiveCalculator
                 'rounding' => $scheme->rounding,
                 'rounding_unit' => (int) $scheme->rounding_unit,
                 'prorated' => (bool) $scheme->prorate_partial_period,
+                'automatic' => $automatic,
+                'window' => $window,
                 'period' => [
                     'id' => $period->id,
                     'start_date' => $period->start_date?->toDateString(),
@@ -88,11 +105,12 @@ final class IncentiveCalculator
                 'amount' => $amount,
                 'computed_amount' => $amount,
                 'source_snapshot' => $snapshot,
-                'status' => IncentiveCalculation::STATUS_DRAFT,
+                'status' => $automatic ? IncentiveCalculation::STATUS_APPROVED : IncentiveCalculation::STATUS_DRAFT,
                 'created_by' => $actorId,
-                // A recalculated row starts its review again from the top.
+                // A recalculated row starts its review again from the top; an
+                // automatic one is approved by the rule, not by a person.
                 'approved_by' => null,
-                'approved_at' => null,
+                'approved_at' => $automatic ? now() : null,
                 'rejected_by' => null,
                 'rejected_at' => null,
             ];
@@ -140,12 +158,106 @@ final class IncentiveCalculator
     }
 
     /**
+     * Work out every scheme flagged "hitung otomatis saat payroll" for the
+     * period, for the employees the run pays.
+     *
+     * @param  list<int>  $employeeIds
+     */
+    public function calculateForPayroll(int $tenantId, PayrollPeriod $period, array $employeeIds, ?int $actorId = null): void
+    {
+        $schemes = IncentiveScheme::forTenant($tenantId)
+            ->effectiveOn($period->end_date ?? $period->start_date)
+            ->where('auto_on_payroll', true)
+            ->whereIn('basis', IncentiveScheme::AUTO_BASES)
+            ->with('rules')
+            ->get();
+
+        foreach ($schemes as $scheme) {
+            $this->calculate($scheme, $period, $actorId, true, $employeeIds);
+            $this->dropUnassignedAutomaticRows($scheme, $period, $employeeIds);
+        }
+    }
+
+    /**
+     * Remove the automatic rows of employees no longer assigned to the scheme,
+     * so a run after an assignment ended does not keep paying the allowance an
+     * earlier run worked out. Rows a person acted on stay.
+     *
+     * @param  list<int>  $employeeIds
+     */
+    private function dropUnassignedAutomaticRows(IncentiveScheme $scheme, PayrollPeriod $period, array $employeeIds): void
+    {
+        $assigned = $this->assignedEmployees($scheme, $period)->pluck('id')->all();
+
+        IncentiveCalculation::query()
+            ->where('incentive_scheme_id', $scheme->id)
+            ->where('payroll_period_id', $period->id)
+            ->whereIn('employee_id', $employeeIds)
+            ->whereNotIn('employee_id', $assigned)
+            ->get()
+            ->filter(fn (IncentiveCalculation $row): bool => $this->isRewritable($row, true)
+                && $row->status === IncentiveCalculation::STATUS_APPROVED)
+            ->each(fn (IncentiveCalculation $row) => $row->delete());
+    }
+
+    /**
+     * Whether a calculation may be rewritten by this pass.
+     *
+     * By hand, only rows nobody has signed: drafts, and rejections being
+     * reworked. Automatically, drafts and the rows an earlier automatic pass
+     * approved — never a row a person submitted, approved, rejected or locked.
+     */
+    private function isRewritable(IncentiveCalculation $existing, bool $automatic): bool
+    {
+        if ($existing->status === IncentiveCalculation::STATUS_DRAFT) {
+            return true;
+        }
+
+        if (! $automatic) {
+            return $existing->status === IncentiveCalculation::STATUS_REJECTED;
+        }
+
+        return $existing->status === IncentiveCalculation::STATUS_APPROVED
+            && $existing->approved_by === null
+            && (bool) ($existing->source_snapshot['automatic'] ?? false);
+    }
+
+    /**
+     * The dates an on-time scheme counts over: the employee's own payroll
+     * attendance window, so the allowance and the rest of the payslip read the
+     * same days. Other bases keep the period's dates.
+     *
+     * @return array{0: string, 1: string}|null
+     */
+    private function measurementWindow(IncentiveScheme $scheme, Employee $employee, PayrollPeriod $period): ?array
+    {
+        if ($scheme->basis === IncentiveScheme::BASIS_ON_TIME) {
+            return PayrollAttendanceWindow::forEmployee($employee, $period)['attendance'] ?? null;
+        }
+
+        if ($period->start_date === null || $period->end_date === null) {
+            return null;
+        }
+
+        return [$period->start_date->toDateString(), $period->end_date->toDateString()];
+    }
+
+    /**
      * The figure the scheme measures for this employee in this period. A manual
      * scheme measures nothing — HR types the rupiah.
+     *
+     * @param  array{0: string, 1: string}|null  $window
      */
-    public function measure(IncentiveScheme $scheme, Employee $employee, PayrollPeriod $period): float
+    public function measure(IncentiveScheme $scheme, Employee $employee, PayrollPeriod $period, ?array $window = null): float
     {
         return match ($scheme->basis) {
+            IncentiveScheme::BASIS_ON_TIME => $window === null ? 0.0 : (float) Attendance::forTenant($scheme->tenant_id)
+                ->where('employee_id', $employee->id)
+                ->whereBetween('date', $window)
+                ->where('status', 'present')
+                ->whereNotNull('shift_id')
+                ->distinct()
+                ->count('date'),
             IncentiveScheme::BASIS_ATTENDANCE => (float) Attendance::forTenant($scheme->tenant_id)
                 ->where('employee_id', $employee->id)
                 ->whereBetween('date', [
