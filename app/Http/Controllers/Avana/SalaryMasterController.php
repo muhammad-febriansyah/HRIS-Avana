@@ -94,10 +94,13 @@ class SalaryMasterController extends Controller
         $components = PayrollComponent::forTenant($tenantId)
             ->where(fn ($query) => $query->whereNull('status')->orWhere('status', 'active'))
             ->orderBy('name')
-            ->get(['id', 'name', 'component_group', 'is_bpjs_base'])
+            ->get(['id', 'name', 'component_group', 'is_bpjs_base', 'calc_basis'])
             ->map(fn (PayrollComponent $c): array => [
                 'id' => $c->id,
                 'name' => $c->name,
+                // Its rupiah comes from the component's own tier table, so the
+                // template only says who gets it.
+                'tiered' => $c->calc_basis === PayrollComponent::BASIS_PER_ON_TIME_DAY,
                 'group' => $c->component_group ?? 'penerimaan',
                 'is_bpjs_base' => (bool) $c->is_bpjs_base,
                 'included' => (bool) ($flags[$c->id]->included ?? false),

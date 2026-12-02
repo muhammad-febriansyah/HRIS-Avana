@@ -23,6 +23,7 @@ use App\Models\OvertimeRequest;
 use App\Models\OvertimeSalaryBand;
 use App\Models\Payday;
 use App\Models\PayrollComponent;
+use App\Models\PayrollComponentTier;
 use App\Models\PayrollCorrection;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
@@ -48,6 +49,7 @@ use App\Support\Pph21Ter;
 use App\Support\TaxForm1721;
 use Barryvdh\DomPDF\Facade\Pdf;
 use Carbon\CarbonInterface;
+use Closure;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -75,6 +77,14 @@ class PayrollController extends Controller
      * @var array<int, string>
      */
     private const CYCLES = ['monthly', 'weekly', 'biweekly'];
+
+    /**
+     * Bases earned day by day: their month's total only exists once the
+     * attendance cut-off has closed.
+     *
+     * @var list<string>
+     */
+    private const DAY_EARNED_BASES = [PayrollComponent::BASIS_PER_PRESENT_DAY, PayrollComponent::BASIS_PER_ON_TIME_DAY];
 
     /** Employees computed per committed chunk of a payroll run. */
     private const RUN_CHUNK = 50;
@@ -1144,6 +1154,8 @@ class PayrollController extends Controller
                     'present_days' => $pay['present_days'],
                     'absence' => $pay['absence'],
                     'absent_day_cuts' => $pay['absent_day_cuts'],
+                    'on_time_days' => $pay['on_time_days'],
+                    'on_time_allowances' => $pay['on_time_allowances'],
                     'cycle_share' => $pay['cycle_share'],
                     'attendance_cut_off' => $pay['attendance_cut_off'],
                     'overtime_hours' => $pay['overtime_hours'],
@@ -1669,8 +1681,18 @@ class PayrollController extends Controller
 
         $tenantId = $request->user()->tenant_id;
 
+        // The period on screen: exporting the month HR is looking at, not
+        // whichever run happens to be newest. Without it, a newer month that
+        // was only calculated made every locked month's export refuse.
+        $periodId = $request->query('payroll_period_id');
+
         $run = PayrollRun::forTenant($tenantId)
-            ->whereHas('period', fn ($query) => $query->regular())
+            ->when(
+                $periodId !== null && $periodId !== '',
+                fn ($query) => $query->where('payroll_period_id', (int) $periodId),
+                fn ($query) => $query->whereHas('period', fn ($q) => $q->regular()),
+            )
+            ->current()
             ->orderByDesc('id')
             ->with(['period', 'items.employee'])
             ->first();
@@ -2412,6 +2434,23 @@ class PayrollController extends Controller
             return $this->explainTaxRefund($row, $pay);
         }
 
+        $onTime = collect($pay['on_time_allowances'] ?? [])->firstWhere('name', $row['name']);
+
+        if ($onTime !== null) {
+            $counted = ($onTime['counts_late'] ?? false) ? 'hari hadir (termasuk telat)' : 'hari tepat waktu';
+            $counted .= ($onTime['requires_shift'] ?? true) ? ' berjadwal shift' : '';
+
+            if ($onTime['min_days'] === null) {
+                return sprintf('%d %s — belum mencapai jenjang pertama, jadi belum ada uang. Tabel: Payroll → Master Komponen.', $onTime['days'], $counted);
+            }
+
+            $band = sprintf('jenjang %d–%s hari', $onTime['min_days'], $onTime['max_days'] !== null ? (string) $onTime['max_days'] : 'seterusnya');
+
+            return ($onTime['mode'] ?? PayrollComponent::TIER_RATE_PER_DAY) === PayrollComponent::TIER_RATE_PER_MONTH
+                ? sprintf('%d %s masuk %s: Rp %s sebulan. Tabel: Payroll → Master Komponen.', $onTime['days'], $counted, $band, number_format((float) $onTime['rate'], 0, ',', '.'))
+                : sprintf('%d %s × Rp %s (%s). Tabel: Payroll → Master Komponen.', $onTime['days'], $counted, number_format((float) $onTime['rate'], 0, ',', '.'), $band);
+        }
+
         if ($row['name'] === 'Lembur') {
             $overtime = $pay['overtime_snapshot'] ?? null;
 
@@ -2766,6 +2805,7 @@ class PayrollController extends Controller
             : null;
 
         $presentDays = 0;
+        $onTimeDays = 0;
         $absentDays = 0;
         $overtimeRecords = collect();
         $attendanceRange = null;
@@ -2784,6 +2824,16 @@ class PayrollController extends Controller
                 ->where('employee_id', $employee->id)
                 ->whereBetween('date', $attendanceRange)
                 ->whereIn('status', ['present', 'late'])
+                ->distinct()
+                ->count('date');
+
+            // On time: clocked in within the shift's tolerance on a day a shift
+            // was rostered. An unscheduled day had nothing to be on time for.
+            $onTimeDays = Attendance::forTenant($tenantId)
+                ->where('employee_id', $employee->id)
+                ->whereBetween('date', $attendanceRange)
+                ->where('status', 'present')
+                ->whereNotNull('shift_id')
                 ->distinct()
                 ->count('date');
 
@@ -2806,6 +2856,22 @@ class PayrollController extends Controller
             // attendance correction lands before the period is locked.
             $overtimeRecords = $this->overtimeHoursVerifier->verify($tenantId, $employee->id, $overtimeRecords);
         }
+
+        // The days a Per Hari Tepat Waktu component counts, by its own rules:
+        // whether a late day counts, and whether a day needs a rostered
+        // shift. Each combination is read once per employee.
+        $tierDayCounts = [];
+        $countTierDays = function (bool $countsLate, bool $requiresShift) use (&$tierDayCounts, $tenantId, $employee, $attendanceRange): int {
+            $key = ($countsLate ? 'L' : '-').($requiresShift ? 'S' : '-');
+
+            return $tierDayCounts[$key] ??= $attendanceRange === null ? 0 : Attendance::forTenant($tenantId)
+                ->where('employee_id', $employee->id)
+                ->whereBetween('date', $attendanceRange)
+                ->whereIn('status', $countsLate ? ['present', 'late'] : ['present'])
+                ->when($requiresShift, fn ($query) => $query->whereNotNull('shift_id'))
+                ->distinct()
+                ->count('date');
+        };
 
         $overtimeHours = $this->overtimeHoursVerifier->payableTotal($overtimeRecords);
         $overtimeAudit = $this->overtimeHoursVerifier->audit($overtimeRecords);
@@ -2848,13 +2914,17 @@ class PayrollController extends Controller
         // rate replaces the proportional Potongan Alpa, a missing one keeps it.
         /** @var list<array{name: string, rate: float, days: int, amount: float}> $absentDayCuts */
         $absentDayCuts = [];
+
+        // Per Hari Tepat Waktu lines: the band each one's day count fell in.
+        /** @var list<array{name: string, days: int, rate: float, min_days: int|null, max_days: int|null, amount: float}> $onTimeAllowances */
+        $onTimeAllowances = [];
         $hasAbsentDayRate = false;
 
         $salaryComponents = EmployeeSalaryComponent::forTenant($tenantId)
             ->where('employee_id', $employee->id)
             ->inForce()
             ->effectiveOn($period->end_date)
-            ->with('component')
+            ->with('component.tiers')
             ->get();
 
         $salarySources = $salaryComponents->map(fn (EmployeeSalaryComponent $row): array => [
@@ -2896,7 +2966,7 @@ class PayrollController extends Controller
                 $hasCustomOvertime = true;
             }
 
-            if (! $attendanceCutOffPassed && $component->calc_basis === 'per_present_day') {
+            if (! $attendanceCutOffPassed && in_array($component->calc_basis, self::DAY_EARNED_BASES, true)) {
                 $deferredAttendance[] = (string) $component->name;
 
                 continue;
@@ -2908,6 +2978,7 @@ class PayrollController extends Controller
 
             if ($component->basis_type !== null) {
                 [$amount, $proratable] = $this->derivedComponentAmount($component, $employee, (float) $salaryComponent->amount, $presentDays, $overtimeHours, $tenantId, $period->end_date, $absentDays);
+                $amount = $this->onTimeAllowance($component, $countTierDays, $amount, $onTimeAllowances);
                 $this->trackAbsentDayCut($component, (float) $salaryComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
                 $this->collectComponent($component, $amount, $proratable, $earnings, $deductions, $basic, $overtimeBasis, $bpjsBasis, $hasBpjsBaseComponent, (bool) $salaryComponent->is_bpjs_exempt);
             } else {
@@ -2919,6 +2990,7 @@ class PayrollController extends Controller
                     $this->percentageBase($component, $employee, $tenantId, $period->end_date),
                     $absentDays,
                 );
+                $amount = $this->onTimeAllowance($component, $countTierDays, $amount, $onTimeAllowances);
                 $this->trackAbsentDayCut($component, (float) $salaryComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
                 $proratable = ! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true);
 
@@ -2935,7 +3007,7 @@ class PayrollController extends Controller
             $masterComponents = SalaryMasterComponent::query()
                 ->where('salary_master_id', $master->id)
                 ->where('included', true)
-                ->with('component')
+                ->with('component.tiers')
                 ->get();
 
             foreach ($masterComponents as $masterComponent) {
@@ -2959,7 +3031,7 @@ class PayrollController extends Controller
                     $hasCustomOvertime = true;
                 }
 
-                if (! $attendanceCutOffPassed && $component->calc_basis === 'per_present_day') {
+                if (! $attendanceCutOffPassed && in_array($component->calc_basis, self::DAY_EARNED_BASES, true)) {
                     $deferredAttendance[] = (string) $component->name;
 
                     continue;
@@ -2985,6 +3057,7 @@ class PayrollController extends Controller
                     );
                 }
 
+                $amount = $this->onTimeAllowance($component, $countTierDays, $amount, $onTimeAllowances);
                 $this->trackAbsentDayCut($component, (float) $masterComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
 
                 // is_prorate scales the amount now by the master's Jumlah Hari /
@@ -3380,6 +3453,9 @@ class PayrollController extends Controller
             'absence' => $absence,
             // The per-person Per Hari Alpa lines and the days behind each.
             'absent_day_cuts' => $absentDayCuts,
+            // Per Hari Tepat Waktu: the days counted and the band each line used.
+            'on_time_days' => $onTimeDays,
+            'on_time_allowances' => $onTimeAllowances,
             // Which cut-off the per-day attendance allowance waits for, whether
             // it has closed, and the component lines held back while it has not.
             'attendance_cut_off' => [
@@ -3683,6 +3759,46 @@ class PayrollController extends Controller
             'percentage' => round($amount / 100 * $percentBase),
             default => $amount,
         };
+    }
+
+    /**
+     * A Per Hari Tepat Waktu component's line. The days are counted by the
+     * component's own rules (late days, rostered shift), the band is the one
+     * that count falls in, and its figure is paid per day or as the month's
+     * sum. Other components keep the amount they were given. A count below the
+     * first band (or no table at all) pays nothing.
+     *
+     * @param  Closure(bool, bool): int  $countDays
+     * @param  list<array{name: string, days: int, rate: float, min_days: int|null, max_days: int|null, amount: float, mode: string, counts_late: bool, requires_shift: bool}>  $lines
+     */
+    private function onTimeAllowance(PayrollComponent $component, Closure $countDays, float $amount, array &$lines): float
+    {
+        if ($component->calc_basis !== PayrollComponent::BASIS_PER_ON_TIME_DAY) {
+            return $amount;
+        }
+
+        $countsLate = (bool) $component->tier_counts_late;
+        $requiresShift = $component->tier_requires_shift ?? true;
+        $mode = $component->tier_rate_mode ?? PayrollComponent::TIER_RATE_PER_DAY;
+        $days = $countDays($countsLate, (bool) $requiresShift);
+
+        $tier = $component->tiers->first(fn (PayrollComponentTier $band): bool => $band->covers($days));
+        $rate = $tier !== null ? (float) $tier->amount : 0.0;
+        $total = $mode === PayrollComponent::TIER_RATE_PER_MONTH ? round($rate) : round($rate * $days);
+
+        $lines[] = [
+            'name' => (string) $component->name,
+            'days' => $days,
+            'rate' => $rate,
+            'min_days' => $tier?->min_days,
+            'max_days' => $tier?->max_days,
+            'amount' => $total,
+            'mode' => $mode,
+            'counts_late' => $countsLate,
+            'requires_shift' => (bool) $requiresShift,
+        ];
+
+        return $total;
     }
 
     /**

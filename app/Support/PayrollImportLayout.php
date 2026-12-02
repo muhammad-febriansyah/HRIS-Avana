@@ -235,6 +235,7 @@ final class PayrollImportLayout
             'per_present_day' => 'Dihitung per hari hadir — isi total sebulan.',
             'per_overtime_hour' => 'Dihitung per jam lembur — isi total sebulan.',
             'per_absent_day' => 'Dihitung per hari alpa — isi total sebulan.',
+            'per_on_time_day' => 'Dihitung per hari tepat waktu — isi total sebulan.',
             'percentage' => 'Persentase dari komponen lain — isi nominal rupiahnya.',
             default => $component->is_fixed
                 ? 'Nominal tetap per bulan.'

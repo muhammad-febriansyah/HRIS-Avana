@@ -4,12 +4,21 @@ export type CalcType =
     | 'per_hari'
     | 'per_jam'
     | 'per_hari_alpa'
+    | 'per_hari_tepat_waktu'
     | 'persentase'
     | 'rumus';
 
 export interface Option {
     id: number;
     name: string;
+}
+
+export type TierRateMode = 'per_day' | 'per_month';
+
+export interface ComponentTier {
+    min_days: number;
+    max_days: number | null;
+    amount: number;
 }
 
 export interface ComponentValue {
@@ -48,6 +57,14 @@ export interface Component {
     /** Its name for display; 'Gaji Pokok' when nothing was picked. */
     percentage_of: string | null;
     values: ComponentValue[];
+    /** Rate bands of a Per Hari Tepat Waktu component, lowest first. */
+    tiers: ComponentTier[];
+    /** A band's figure per counted day, or as the month's sum. */
+    tier_rate_mode: TierRateMode;
+    /** Whether a late day counts toward the bands. */
+    tier_counts_late: boolean;
+    /** Whether a day needs a rostered shift to count. */
+    tier_requires_shift: boolean;
     status: string;
 }
 
