@@ -438,3 +438,21 @@ it('pages the rekap by an offered page size only', function (int|string $asked, 
     'unoffered' => [100000, 10],
     'junk' => ['abc', 10],
 ]);
+
+it('warns only when the locked period runs on the employee\'s own payroll cycle', function (): void {
+    // The field crew's week is paid and locked; the office month is still open.
+    PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id, 'code' => 'WK-LOCK', 'name' => 'Minggu terkunci', 'cycle' => 'weekly',
+        'start_date' => '2026-11-09', 'end_date' => '2026-11-15', 'status' => 'locked',
+    ]);
+    $this->worker->update(['payday_id' => null]);
+
+    correctDay($this, ['status' => 'absent'])
+        ->assertSessionHas('success')
+        ->assertSessionMissing('warning');
+
+    putOnWeeklyPayday($this->worker);
+
+    correctDay($this, ['status' => 'absent'])
+        ->assertSessionHas('warning', fn (string $message): bool => str_contains($message, 'WK-LOCK'));
+});

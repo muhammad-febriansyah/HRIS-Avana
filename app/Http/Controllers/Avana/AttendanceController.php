@@ -8,10 +8,11 @@ use App\Http\Resources\Avana\AttendanceResource;
 use App\Models\Attendance;
 use App\Models\Branch;
 use App\Models\Employee;
-use App\Models\PayrollPeriod;
+use App\Models\Payday;
 use App\Models\User;
 use App\Services\AbsenceMarker;
 use App\Services\HrAttendanceCorrection;
+use App\Support\LockedPayrollPeriods;
 use App\Support\PrivateFile;
 use App\Support\TenantTime;
 use Illuminate\Database\Eloquent\Builder;
@@ -226,11 +227,8 @@ class AttendanceController extends Controller
 
         // A locked period's payslips are history: the run will not pick this
         // up again, so HR has to settle the difference as a pay correction.
-        $lockedPeriod = PayrollPeriod::forTenant($tenantId)
-            ->where('status', 'locked')
-            ->whereDate('start_date', '<=', $data['date'])
-            ->whereDate('end_date', '>=', $data['date'])
-            ->first(['code']);
+        $lockedPeriod = LockedPayrollPeriods::forTenant($tenantId)
+            ->covering(Carbon::parse($data['date'])->toDateString(), $employee->payrollCycle());
 
         if ($lockedPeriod !== null) {
             $response->with('warning', 'Periode payroll '.$lockedPeriod->code.' sudah dikunci, jadi gaji di periode itu tidak berubah otomatis. Selisihnya dicatat lewat Payroll → Koreksi Gaji.');
@@ -375,7 +373,7 @@ class AttendanceController extends Controller
 
         $response = back()->with('success', $targets->count().' baris absensi dikoreksi.');
 
-        $locked = $this->lockedPeriodCodes($tenantId, $targets->pluck('date')->unique()->all());
+        $locked = $this->lockedPeriodCodes($tenantId, $targets);
 
         if ($locked !== []) {
             $response->with('warning', 'Periode payroll '.implode(', ', $locked).' sudah dikunci, jadi gaji di periode itu tidak berubah otomatis. Selisihnya dicatat lewat Payroll → Koreksi Gaji.');
@@ -429,26 +427,28 @@ class AttendanceController extends Controller
     }
 
     /**
-     * Codes of the locked payroll periods covering any of the dates.
+     * Codes of the locked payroll periods covering any of the corrected days,
+     * each judged on its employee's own payroll cycle.
      *
-     * @param  array<int, string>  $dates
+     * @param  Collection<int, array{employee_id: int, date: string}>  $targets
      * @return list<string>
      */
-    private function lockedPeriodCodes(int $tenantId, array $dates): array
+    private function lockedPeriodCodes(int $tenantId, Collection $targets): array
     {
-        if ($dates === []) {
+        if ($targets->isEmpty()) {
             return [];
         }
 
-        return PayrollPeriod::forTenant($tenantId)
-            ->where('status', 'locked')
-            ->whereDate('start_date', '<=', max($dates))
-            ->whereDate('end_date', '>=', min($dates))
-            ->get(['code', 'start_date', 'end_date'])
-            ->filter(fn (PayrollPeriod $period): bool => collect($dates)->contains(
-                fn (string $date): bool => $period->start_date->toDateString() <= $date && $period->end_date->toDateString() >= $date,
-            ))
-            ->pluck('code')
+        $locked = LockedPayrollPeriods::forTenant($tenantId, (string) $targets->min('date'));
+        $cycles = LockedPayrollPeriods::cyclesOf($tenantId, $targets->pluck('employee_id'));
+
+        return $targets
+            ->map(fn (array $target): ?string => $locked->covering(
+                Carbon::parse($target['date'])->toDateString(),
+                $cycles[(int) $target['employee_id']] ?? Payday::CYCLE_MONTHLY,
+            )?->code)
+            ->filter()
+            ->unique()
             ->values()
             ->all();
     }
