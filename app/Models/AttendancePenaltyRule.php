@@ -74,4 +74,34 @@ final class AttendancePenaltyRule extends Model
 
         return null;
     }
+
+    /**
+     * The late minutes that fall between two tiers and so are never fined.
+     *
+     * Bands are read "min < minutes <= max", so a table written the inclusive
+     * way ("11–30", "31–59") leaves the 31st minute to nobody. Minutes below
+     * the first tier are the company's tolerance and are not reported.
+     *
+     * @param  Collection<int, AttendancePenaltyRule>  $tiers
+     * @return list<array{from: int, to: int}>
+     */
+    public static function gaps(Collection $tiers): array
+    {
+        $gaps = [];
+        $coveredUpTo = null;
+
+        foreach ($tiers->sortBy('min_minutes')->values() as $tier) {
+            if ($coveredUpTo !== null && $tier->min_minutes > $coveredUpTo) {
+                $gaps[] = ['from' => $coveredUpTo + 1, 'to' => (int) $tier->min_minutes];
+            }
+
+            if ($tier->max_minutes === null) {
+                break;
+            }
+
+            $coveredUpTo = max($coveredUpTo ?? 0, (int) $tier->max_minutes);
+        }
+
+        return $gaps;
+    }
 }

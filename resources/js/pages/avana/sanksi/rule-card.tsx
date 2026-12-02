@@ -2,7 +2,15 @@ import { router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import { toast } from 'sonner';
 import AttendancePenaltyController from '@/actions/App/Http/Controllers/Avana/AttendancePenaltyController';
-import { ActionBtn, AIcon, btnP, C, rp, RupiahInput, thCell } from '@/lib/avana';
+import {
+    ActionBtn,
+    AIcon,
+    btnP,
+    C,
+    rp,
+    RupiahInput,
+    thCell,
+} from '@/lib/avana';
 import { fieldLabelStyle, inputStyle } from './components';
 import type { PenaltyRule } from './types';
 
@@ -11,7 +19,13 @@ import type { PenaltyRule } from './types';
  * Every company writes these bands differently, so they are edited here rather
  * than hard-coded, and "Buat dari Absensi" applies whatever is listed.
  */
-export function RuleCard({ rules }: { rules: PenaltyRule[] }) {
+export function RuleCard({
+    rules,
+    gaps,
+}: {
+    rules: PenaltyRule[];
+    gaps: { from: number; to: number }[];
+}) {
     const [editing, setEditing] = useState<PenaltyRule | null>(null);
 
     const form = useForm({
@@ -91,8 +105,9 @@ export function RuleCard({ rules }: { rules: PenaltyRule[] }) {
 
     const band = (rule: PenaltyRule) =>
         rule.max_minutes === null
-            ? `> ${rule.min_minutes} menit`
-            : `${rule.min_minutes}–${rule.max_minutes} menit`;
+            ? `${rule.min_minutes + 1} menit ke atas`
+            : // Shown inclusive, as it is applied: "lebih dari 10 sampai 30" is 11–30.
+              `${rule.min_minutes + 1}–${rule.max_minutes} menit`;
 
     return (
         <div
@@ -139,6 +154,32 @@ export function RuleCard({ rules }: { rules: PenaltyRule[] }) {
                     </div>
                 </div>
             </div>
+
+            {gaps.length > 0 && (
+                <div
+                    role="alert"
+                    style={{
+                        background: '#FFF7E6',
+                        border: '1px solid #F5C26B',
+                        color: '#8A5A00',
+                        borderRadius: 8,
+                        padding: '10px 12px',
+                        fontSize: 13,
+                        marginBottom: 12,
+                    }}
+                >
+                    Ada menit yang tidak kena denda:{' '}
+                    {gaps
+                        .map((gap) =>
+                            gap.from === gap.to
+                                ? `telat ${gap.from} menit`
+                                : `telat ${gap.from}–${gap.to} menit`,
+                        )
+                        .join(', ')}
+                    . Isi “Terlambat lebih dari” pada aturan berikutnya sama
+                    dengan menit akhir aturan sebelumnya.
+                </div>
+            )}
 
             <div style={{ overflowX: 'auto', marginBottom: 16 }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
