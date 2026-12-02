@@ -171,6 +171,7 @@ export default function AvanaPayroll({
     slip,
     slip_employees,
     stale_run,
+    calculation,
     pending_attendance_cut_off,
     checklist,
     filters,
@@ -194,6 +195,24 @@ export default function AvanaPayroll({
             toast.success(flash.success, { id: flash.success });
         }
     }, [flash?.success]);
+
+    // A queued run reports its progress on the run row; re-read it every few
+    // seconds until the job finishes, then the figures arrive with it.
+    const isCalculating =
+        calculation?.status === 'calculating' && !calculation.stalled;
+
+    useEffect(() => {
+        if (!isCalculating) {
+            return;
+        }
+
+        const timer = window.setInterval(
+            () => router.reload({ preserveUrl: true }),
+            3000,
+        );
+
+        return () => window.clearInterval(timer);
+    }, [isCalculating]);
 
     // A run that fell back to TK/0 for somebody still succeeded — this has to
     // stay on screen long enough to be acted on, not flash past behind it.
@@ -806,6 +825,8 @@ export default function AvanaPayroll({
 
                 {isLocked && <LockedAlert />}
 
+                {calculation && <CalculationNotice calculation={calculation} />}
+
                 {stale_run && !isLocked && (
                     <div
                         style={{
@@ -1320,6 +1341,81 @@ function RunConfirmModal({
                     </button>
                 </div>
             </div>
+        </div>
+    );
+}
+
+/** Progress of a queued payroll run, or why it stopped. */
+function CalculationNotice({
+    calculation,
+}: {
+    calculation: NonNullable<PayrollProps['calculation']>;
+}) {
+    const percent =
+        calculation.total > 0
+            ? Math.round((calculation.done / calculation.total) * 100)
+            : 0;
+    const failed = calculation.status === 'failed' || calculation.stalled;
+    const tone = failed
+        ? { bg: '#FEF2F2', border: '#FECACA', text: '#991B1B', icon: C.red }
+        : {
+              bg: '#EFF6FF',
+              border: '#BFDBFE',
+              text: '#1E3A8A',
+              icon: C.primary,
+          };
+
+    return (
+        <div
+            style={{
+                padding: '12px 16px',
+                borderRadius: 10,
+                background: tone.bg,
+                border: `1px solid ${tone.border}`,
+                marginBottom: 16,
+                fontSize: 13,
+                color: tone.text,
+            }}
+        >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <AIcon
+                    name={failed ? 'circle-alert' : 'loader'}
+                    size={18}
+                    color={tone.icon}
+                />
+                <strong>
+                    {failed
+                        ? 'Perhitungan payroll berhenti sebelum selesai.'
+                        : `Payroll sedang dihitung di latar belakang — ${calculation.done.toLocaleString('id-ID')} dari ${calculation.total.toLocaleString('id-ID')} karyawan.`}
+                </strong>
+            </div>
+            {failed ? (
+                <div style={{ marginTop: 6 }}>
+                    {calculation.failure_message ??
+                        'Prosesnya tidak memberi kabar terlalu lama.'}{' '}
+                    Angka di bawah belum lengkap — klik{' '}
+                    <strong>Jalankan</strong> untuk menghitung ulang.
+                </div>
+            ) : (
+                <div
+                    style={{
+                        height: 8,
+                        borderRadius: 999,
+                        background: '#DBEAFE',
+                        overflow: 'hidden',
+                        marginTop: 10,
+                    }}
+                >
+                    <div
+                        style={{
+                            width: `${percent}%`,
+                            height: '100%',
+                            background: C.primary,
+                            transition: 'width 400ms ease',
+                        }}
+                    />
+                </div>
+            )}
         </div>
     );
 }

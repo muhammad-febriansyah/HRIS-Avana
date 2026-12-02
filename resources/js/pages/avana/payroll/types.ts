@@ -162,6 +162,15 @@ export interface PayrollProps {
     slip: Slip;
     /** The shown run predates the tenant's latest payroll-config edit. */
     stale_run: boolean;
+    /** A queued run in progress, or one whose job died. */
+    calculation: {
+        status: 'calculating' | 'failed';
+        done: number;
+        total: number;
+        /** Still marked calculating long after its job should have ended. */
+        stalled: boolean;
+        failure_message: string | null;
+    } | null;
     /**
      * The attendance cut-off date the shown run still waits on, when it carries
      * per-present-day allowances that could not be counted yet. Null once every
