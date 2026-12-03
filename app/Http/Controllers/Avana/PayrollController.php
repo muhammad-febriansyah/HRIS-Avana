@@ -7,6 +7,7 @@ use App\Exports\PayrollTransferExport;
 use App\Http\Controllers\Controller;
 use App\Http\Resources\Avana\PayrollPeriodResource;
 use App\Jobs\RunPayrollJob;
+use App\Models\AbsencePenaltyRule;
 use App\Models\Attendance;
 use App\Models\AttendancePenalty;
 use App\Models\AuditLog;
@@ -1150,6 +1151,7 @@ class PayrollController extends Controller
                     'deductions' => $pay['deductions'],
                     'present_days' => $pay['present_days'],
                     'absence' => $pay['absence'],
+                    'absence_fine' => $pay['absence_fine'],
                     'absent_day_cuts' => $pay['absent_day_cuts'],
                     'on_time_days' => $pay['on_time_days'],
                     'on_time_allowances' => $pay['on_time_allowances'],
@@ -2737,6 +2739,23 @@ class PayrollController extends Controller
             );
         }
 
+        if (str_starts_with($row['name'], 'Denda Alpa')) {
+            $fine = $pay['absence_fine'] ?? null;
+
+            if ($fine === null) {
+                return null;
+            }
+
+            $band = $fine['max_days'] === null
+                ? "{$fine['min_days']} hari ke atas"
+                : ($fine['min_days'] === $fine['max_days'] ? "{$fine['min_days']} hari" : "{$fine['min_days']}–{$fine['max_days']} hari");
+
+            return ($fine['mode'] === AbsencePenaltyRule::MODE_PER_PERIOD
+                ? sprintf('Alpa %d hari masuk aturan %s: denda Rp %s sekali per periode.', $fine['days'], $band, number_format((float) $fine['rate'], 0, ',', '.'))
+                : sprintf('%d hari Alpa × Rp %s per hari (aturan %s).', $fine['days'], number_format((float) $fine['rate'], 0, ',', '.'), $band))
+                .' Aturan: Kehadiran → Sanksi Absensi.';
+        }
+
         $absentDayCut = collect($pay['absent_day_cuts'] ?? [])->firstWhere('name', $row['name']);
 
         if ($absentDayCut !== null) {
@@ -3342,10 +3361,25 @@ class PayrollController extends Controller
             $earnings,
         ));
 
+        // Denda Alpa: the tenant's own fine for the period's Alpa days (Sanksi
+        // Absensi). A band set to stand in for the proportional cut replaces
+        // Potongan Alpa below, so the same day is never charged twice.
+        $absenceFine = $this->absenceFineFor($employee, $tenantId, $absentDays);
+
         // Potongan Alpa: the wage of a day not worked is not owed. It is pay
         // never earned rather than a charge on pay earned, so it comes off the
         // PPh 21 base as well; the BPJS base stays on the contracted wage.
-        $absence = $this->absenceDeduction($employee, $tenantId, $attendanceRange, $master, $fullBasic, $basic, $basicFollowsAttendance, $hasAbsentDayRate);
+        $absence = $this->absenceDeduction(
+            $employee,
+            $tenantId,
+            $attendanceRange,
+            $master,
+            $fullBasic,
+            $basic,
+            $basicFollowsAttendance,
+            $hasAbsentDayRate,
+            ($absenceFine['replaces_proration'] ?? false) === true,
+        );
 
         if ($absence !== null && $absence['amount'] > 0) {
             $deductions[] = [
@@ -3382,6 +3416,15 @@ class PayrollController extends Controller
             $deductions[] = [
                 'name' => 'Denda Absensi'.($fine['count'] > 1 ? " ({$fine['count']}x)" : ''),
                 'amount' => $fine['amount'],
+            ];
+        }
+
+        // A fine is a charge on pay earned, not pay never earned: unlike
+        // Potongan Alpa it leaves the PPh 21 base where it was.
+        if ($absenceFine !== null && $absenceFine['amount'] > 0) {
+            $deductions[] = [
+                'name' => "Denda Alpa ({$absenceFine['days']} hari)",
+                'amount' => $absenceFine['amount'],
             ];
         }
 
@@ -3475,6 +3518,8 @@ class PayrollController extends Controller
             // Alpa days in the window and what they cost, or why nothing was
             // docked for them — null when there were none.
             'absence' => $absence,
+            // The Denda Alpa band that priced the period's Alpa days, or null.
+            'absence_fine' => $absenceFine,
             // The per-person Per Hari Alpa lines and the days behind each.
             'absent_day_cuts' => $absentDayCuts,
             // Per Hari Tepat Waktu: the days counted and the band each line used.
@@ -3984,7 +4029,7 @@ class PayrollController extends Controller
      * @param  array{0: string, 1: string}|null  $range
      * @return array{days: int, amount: float, daily_rate: float, divisor: int, divisor_source: string, skipped: string|null}|null
      */
-    private function absenceDeduction(Employee $employee, int $tenantId, ?array $range, ?SalaryMaster $master, float $fullBasic, float $paidBasic, bool $basicFollowsAttendance, bool $hasAbsentDayRate = false): ?array
+    private function absenceDeduction(Employee $employee, int $tenantId, ?array $range, ?SalaryMaster $master, float $fullBasic, float $paidBasic, bool $basicFollowsAttendance, bool $hasAbsentDayRate = false, bool $replacedByFine = false): ?array
     {
         if ($range === null) {
             return null;
@@ -4009,6 +4054,8 @@ class PayrollController extends Controller
             // The company set its own per-day cut for this person: charging
             // the proportional one as well would take the same day twice.
             $hasAbsentDayRate => 'potongan_per_hari_alpa',
+            // A Denda Alpa band the company set to replace the proportional cut.
+            $replacedByFine => 'denda_alpa',
             $basicFollowsAttendance => 'gaji_pokok_mengikuti_kehadiran',
             $fullBasic <= 0.0 => 'tanpa_gaji_pokok',
             $divisor <= 0 => 'tanpa_pembagi',
@@ -4025,6 +4072,37 @@ class PayrollController extends Controller
             'divisor' => $divisor,
             'divisor_source' => $source,
             'skipped' => $skipped,
+        ];
+    }
+
+    /**
+     * Denda Alpa: the Sanksi Absensi band that covers the employee's Alpa days
+     * in the period, and what it charges — per Alpa day, or once for the
+     * period. Null when there was no Alpa or no band covers the count.
+     *
+     * @return array{rule_id: int, days: int, mode: string, rate: float, amount: float, min_days: int, max_days: int|null, replaces_proration: bool}|null
+     */
+    private function absenceFineFor(Employee $employee, int $tenantId, int $absentDays): ?array
+    {
+        if ($absentDays < 1) {
+            return null;
+        }
+
+        $band = AbsencePenaltyRule::match(AbsencePenaltyRule::bandsFor($tenantId, $employee->id), $absentDays);
+
+        if ($band === null) {
+            return null;
+        }
+
+        return [
+            'rule_id' => $band->id,
+            'days' => $absentDays,
+            'mode' => $band->mode,
+            'rate' => (float) $band->amount,
+            'amount' => $band->fineFor($absentDays),
+            'min_days' => $band->min_days,
+            'max_days' => $band->max_days,
+            'replaces_proration' => $band->replaces_proration,
         ];
     }
 

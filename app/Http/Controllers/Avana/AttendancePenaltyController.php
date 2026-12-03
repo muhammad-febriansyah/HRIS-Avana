@@ -3,10 +3,12 @@
 namespace App\Http\Controllers\Avana;
 
 use App\Http\Controllers\Controller;
+use App\Models\AbsencePenaltyRule;
 use App\Models\Attendance;
 use App\Models\AttendancePenalty;
 use App\Models\AttendancePenaltyRule;
 use App\Models\Employee;
+use App\Services\AbsenceMarker;
 use App\Support\AttendanceFines;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\RedirectResponse;
@@ -88,6 +90,21 @@ class AttendancePenaltyController extends Controller
                 ])
                 ->all(),
             'rule_gaps' => AttendancePenaltyRule::gaps($tiers),
+            'absence_rules' => ($absenceRules = AbsencePenaltyRule::forTenant($tenantId)
+                ->with('employees:id,full_name,employee_number')
+                ->orderBy('min_days')
+                ->get())
+                ->map(fn (AbsencePenaltyRule $rule): array => $this->transformAbsenceRule($rule))
+                ->values()
+                ->all(),
+            // Gaps are read on the bands that apply to everyone: a person's own
+            // bands are a deliberate exception, not the table HR is filling in.
+            'absence_rule_gaps' => AbsencePenaltyRule::gaps($absenceRules->filter(
+                fn (AbsencePenaltyRule $rule): bool => $rule->is_active && $rule->employees->isEmpty(),
+            )->values()),
+            // Without automatic Alpa nothing writes the days these bands read,
+            // so the card says so instead of fining nobody in silence.
+            'auto_alpa_enabled' => AbsenceMarker::enabledFor((int) $tenantId),
             'filters' => $request->only(['search', 'violation_type', 'per_page']),
         ]);
     }
@@ -111,6 +128,7 @@ class AttendancePenaltyController extends Controller
             'is_active' => ['nullable', 'boolean'],
         ], [
             'max_minutes.gt' => 'Menit akhir harus lebih besar dari menit awal.',
+            'amount.required_if' => 'Nominal wajib diisi untuk denda potong gaji.',
         ]);
 
         $attributes = [
@@ -149,6 +167,65 @@ class AttendancePenaltyController extends Controller
     }
 
     /**
+     * Add or update one band of the tenant's Alpa fine table, with the
+     * employees it is narrowed to (none = everyone).
+     */
+    public function storeAbsenceRule(Request $request): RedirectResponse
+    {
+        $this->authorize('create', Attendance::class);
+
+        $tenantId = (int) $request->user()->tenant_id;
+
+        $validated = $request->validate([
+            'id' => ['nullable', 'integer', Rule::exists('absence_penalty_rules', 'id')->where('tenant_id', $tenantId)],
+            'min_days' => ['required', 'integer', 'min:1', 'max:31'],
+            // Null is the open-ended last band ("3 hari ke atas").
+            'max_days' => ['nullable', 'integer', 'min:1', 'max:31', 'gte:min_days'],
+            'mode' => ['required', Rule::in(AbsencePenaltyRule::MODES)],
+            'amount' => ['required', 'numeric', 'min:1'],
+            'replaces_proration' => ['required', 'boolean'],
+            'is_active' => ['nullable', 'boolean'],
+            'employee_ids' => ['nullable', 'array'],
+            'employee_ids.*' => ['integer', Rule::exists('employees', 'id')->where('tenant_id', $tenantId)],
+        ], [
+            'max_days.gte' => 'Hari akhir tidak boleh lebih kecil dari hari awal.',
+            'amount.min' => 'Nominal denda wajib diisi.',
+        ]);
+
+        $attributes = [
+            'tenant_id' => $tenantId,
+            'min_days' => $validated['min_days'],
+            'max_days' => $validated['max_days'] ?? null,
+            'mode' => $validated['mode'],
+            'amount' => $validated['amount'],
+            'replaces_proration' => $validated['replaces_proration'],
+            'is_active' => $validated['is_active'] ?? true,
+        ];
+
+        $rule = ($validated['id'] ?? null) !== null
+            ? tap(AbsencePenaltyRule::forTenant($tenantId)->findOrFail($validated['id']))->update($attributes)
+            : AbsencePenaltyRule::create($attributes);
+
+        $rule->employees()->sync(array_values(array_unique($validated['employee_ids'] ?? [])));
+
+        return back()->with('success', $rule->wasRecentlyCreated ? 'Aturan denda Alpa ditambahkan' : 'Aturan denda Alpa diperbarui');
+    }
+
+    /**
+     * Remove one band from the tenant's Alpa fine table.
+     */
+    public function destroyAbsenceRule(Request $request, AbsencePenaltyRule $absenceRule): RedirectResponse
+    {
+        abort_if((int) $absenceRule->tenant_id !== (int) $request->user()->tenant_id, 404);
+
+        $this->authorize('delete', Attendance::class);
+
+        $absenceRule->delete();
+
+        return back()->with('success', 'Aturan denda Alpa dihapus');
+    }
+
+    /**
      * Show the form for issuing a new manual attendance penalty.
      */
     public function create(Request $request): Response
@@ -176,6 +253,8 @@ class AttendancePenaltyController extends Controller
             'penalty_type' => ['required', Rule::in(['warning', 'deduction'])],
             'amount' => ['nullable', 'numeric', 'min:0', 'required_if:penalty_type,deduction'],
             'notes' => ['nullable', 'string'],
+        ], [
+            'amount.required_if' => 'Nominal wajib diisi untuk sanksi Potongan.',
         ]);
 
         AttendancePenalty::create([
@@ -260,6 +339,33 @@ class AttendancePenaltyController extends Controller
                 'name' => $employee->full_name,
                 'employee_number' => $employee->employee_number,
             ]);
+    }
+
+    /**
+     * Build the row shape of one Alpa fine band for the Denda Alpa card.
+     *
+     * @return array{id: int, min_days: int, max_days: int|null, mode: string, amount: float, replaces_proration: bool, is_active: bool, employees: list<array{id: int, name: string, employee_number: string|null}>}
+     */
+    private function transformAbsenceRule(AbsencePenaltyRule $rule): array
+    {
+        return [
+            'id' => $rule->id,
+            'min_days' => $rule->min_days,
+            'max_days' => $rule->max_days,
+            'mode' => $rule->mode,
+            'amount' => (float) $rule->amount,
+            'replaces_proration' => $rule->replaces_proration,
+            'is_active' => $rule->is_active,
+            'employees' => $rule->employees
+                ->sortBy('full_name')
+                ->map(fn (Employee $employee): array => [
+                    'id' => $employee->id,
+                    'name' => $employee->full_name,
+                    'employee_number' => $employee->employee_number,
+                ])
+                ->values()
+                ->all(),
+        ];
     }
 
     /**

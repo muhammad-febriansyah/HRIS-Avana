@@ -55,6 +55,30 @@ export interface PenaltyRule {
     is_active: boolean;
 }
 
+/** How a Denda Alpa band charges: per Alpa day, or once for the period. */
+export type AbsenceFineMode = 'per_day' | 'per_period';
+
+/**
+ * One band of the tenant's Alpa fine table, matched against the Alpa days in
+ * an employee's payroll period. No employees = applies to everyone.
+ */
+export interface AbsenceRule {
+    id: number;
+    min_days: number;
+    max_days: number | null;
+    mode: AbsenceFineMode;
+    amount: number;
+    replaces_proration: boolean;
+    is_active: boolean;
+    employees: { id: number; name: string; employee_number: string | null }[];
+}
+
+/** Indonesian labels for the Denda Alpa charging modes. */
+export const ABSENCE_MODE_LABELS: Record<AbsenceFineMode, string> = {
+    per_day: 'Per hari Alpa',
+    per_period: 'Sekali per periode',
+};
+
 /** Props for the sanksi list page (`index.tsx`). */
 export interface SanksiIndexProps {
     penalties: {
@@ -65,6 +89,11 @@ export interface SanksiIndexProps {
     rules: PenaltyRule[];
     /** Late minutes no tier covers, e.g. the 31st minute between 11–30 and 31–59. */
     rule_gaps: { from: number; to: number }[];
+    absence_rules: AbsenceRule[];
+    /** Alpa day counts no general band covers, e.g. 2–3 between "1 hari" and "4 ke atas". */
+    absence_rule_gaps: { from: number; to: number }[];
+    /** Whether the Super Admin turned on automatic Alpa for this tenant. */
+    auto_alpa_enabled: boolean;
     filters: SanksiFilters;
 }
 
