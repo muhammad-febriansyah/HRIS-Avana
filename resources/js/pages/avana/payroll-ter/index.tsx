@@ -1549,14 +1549,13 @@ export default function PayrollTer({
                     >
                         <div>
                             <span style={label}>Batas bawah (Rp)</span>
-                            <input
+                            <RupiahInput
                                 style={input}
-                                type="number"
                                 value={bracketForm.data.income_min}
-                                onChange={(e) =>
+                                onChange={(raw) =>
                                     bracketForm.setData(
                                         'income_min',
-                                        Number(e.target.value),
+                                        raw === '' ? 0 : Number(raw),
                                     )
                                 }
                             />
@@ -1565,16 +1564,13 @@ export default function PayrollTer({
                             <span style={label}>
                                 Batas atas (kosong = ke atas)
                             </span>
-                            <input
+                            <RupiahInput
                                 style={input}
-                                type="number"
                                 value={bracketForm.data.income_max ?? ''}
-                                onChange={(e) =>
+                                onChange={(raw) =>
                                     bracketForm.setData(
                                         'income_max',
-                                        e.target.value === ''
-                                            ? null
-                                            : Number(e.target.value),
+                                        raw === '' ? null : Number(raw),
                                     )
                                 }
                             />

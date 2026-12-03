@@ -2,7 +2,7 @@ import { Head, router, useForm } from '@inertiajs/react';
 import { useRef } from 'react';
 import { toast } from 'sonner';
 import OvertimeRuleController from '@/actions/App/Http/Controllers/Avana/OvertimeRuleController';
-import { ActionBtn, AIcon, C, card } from '@/lib/avana';
+import { ActionBtn, AIcon, C, card, RupiahInput } from '@/lib/avana';
 
 interface Rate {
     id: number;
@@ -1001,30 +1001,20 @@ function SalaryBandCard({
             >
                 <div>
                     <label style={label}>Gaji pokok mulai (Rp)</label>
-                    <input
-                        type="number"
-                        min={100000}
-                        step={100000}
+                    <RupiahInput
                         style={input}
                         value={bandForm.data.min_basic}
-                        onChange={(e) =>
-                            bandForm.setData('min_basic', e.target.value)
-                        }
-                        placeholder="3200000"
+                        onChange={(raw) => bandForm.setData('min_basic', raw)}
+                        placeholder="3.200.000"
                     />
                 </div>
                 <div>
                     <label style={label}>Tarif per jam (Rp)</label>
-                    <input
-                        type="number"
-                        min={1}
-                        step={500}
+                    <RupiahInput
                         style={input}
                         value={bandForm.data.hourly_rate}
-                        onChange={(e) =>
-                            bandForm.setData('hourly_rate', e.target.value)
-                        }
-                        placeholder="23000"
+                        onChange={(raw) => bandForm.setData('hourly_rate', raw)}
+                        placeholder="23.000"
                     />
                 </div>
                 <button
