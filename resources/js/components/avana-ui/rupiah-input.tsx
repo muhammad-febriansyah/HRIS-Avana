@@ -22,7 +22,8 @@ function formatThousands(digits: string): string {
 }
 
 /**
- * Normalises an incoming value to a digit-only string. A zero value is treated
+ * Normalises an incoming value to a digit-only string. A decimal from the
+ * server ("150000.00") keeps only its whole part, and a zero value is treated
  * as empty so the placeholder stays visible until the user types.
  */
 function toDigits(value: number | string | null | undefined): string {
@@ -30,7 +31,13 @@ function toDigits(value: number | string | null | undefined): string {
         return '';
     }
 
-    const digits = String(value).replace(/\D/g, '');
+    const whole =
+        typeof value === 'number'
+            ? Math.trunc(value)
+            : /^\d+\.\d{1,2}$/.test(value.trim())
+              ? value.trim().split('.')[0]
+              : value;
+    const digits = String(whole).replace(/\D/g, '');
 
     return digits === '0' ? '' : digits;
 }

@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import TimesheetController from '@/actions/App/Http/Controllers/Avana/TimesheetController';
 import { DatePicker } from '@/components/avana/date-picker';
 import { SearchableSelect } from '@/components/searchable-select';
-import { AIcon, ActionBtn, btnOut, C } from '@/lib/avana';
+import { AIcon, ActionBtn, btnOut, C, RupiahInput } from '@/lib/avana';
 import {
     FieldError,
     fieldLabelStyle,
@@ -87,7 +87,9 @@ export function ProjectModal({
                 <input
                     type="text"
                     value={form.data.name}
-                    onChange={(event) => form.setData('name', event.target.value)}
+                    onChange={(event) =>
+                        form.setData('name', event.target.value)
+                    }
                     placeholder="Nama proyek"
                     style={withError(inputStyle, !!form.errors.name)}
                 />
@@ -228,13 +230,10 @@ export function ProjectModal({
             >
                 <div>
                     <label style={fieldLabelStyle}>Tarif Jual / Jam</label>
-                    <input
-                        type="number"
-                        min="0"
-                        step="1000"
+                    <RupiahInput
                         value={form.data.default_bill_rate}
-                        onChange={(event) =>
-                            form.setData('default_bill_rate', event.target.value)
+                        onChange={(raw) =>
+                            form.setData('default_bill_rate', raw)
                         }
                         placeholder="150000"
                         style={withError(
@@ -246,13 +245,10 @@ export function ProjectModal({
                 </div>
                 <div>
                     <label style={fieldLabelStyle}>Tarif Biaya / Jam</label>
-                    <input
-                        type="number"
-                        min="0"
-                        step="1000"
+                    <RupiahInput
                         value={form.data.default_cost_rate}
-                        onChange={(event) =>
-                            form.setData('default_cost_rate', event.target.value)
+                        onChange={(raw) =>
+                            form.setData('default_cost_rate', raw)
                         }
                         placeholder="Kosongkan: pakai gaji karyawan ÷ 173"
                         style={withError(
@@ -273,14 +269,9 @@ export function ProjectModal({
             >
                 <div>
                     <label style={fieldLabelStyle}>Budget Biaya</label>
-                    <input
-                        type="number"
-                        min="0"
-                        step="100000"
+                    <RupiahInput
                         value={form.data.budget_amount}
-                        onChange={(event) =>
-                            form.setData('budget_amount', event.target.value)
-                        }
+                        onChange={(raw) => form.setData('budget_amount', raw)}
                         placeholder="0"
                         style={withError(
                             inputStyle,
@@ -300,7 +291,10 @@ export function ProjectModal({
                             form.setData('budget_hours', event.target.value)
                         }
                         placeholder="0"
-                        style={withError(inputStyle, !!form.errors.budget_hours)}
+                        style={withError(
+                            inputStyle,
+                            !!form.errors.budget_hours,
+                        )}
                     />
                     <FieldError message={form.errors.budget_hours} />
                 </div>
@@ -372,24 +366,18 @@ export function ProjectModal({
                             placeholder="Pilih karyawan"
                             searchPlaceholder="Cari nama karyawan…"
                         />
-                        <input
-                            type="number"
-                            min="0"
-                            step="1000"
+                        <RupiahInput
                             value={member.bill_rate}
-                            onChange={(event) =>
-                                setMember(index, 'bill_rate', event.target.value)
+                            onChange={(raw) =>
+                                setMember(index, 'bill_rate', raw)
                             }
                             placeholder="Jual"
                             style={inputStyle}
                         />
-                        <input
-                            type="number"
-                            min="0"
-                            step="1000"
+                        <RupiahInput
                             value={member.cost_rate}
-                            onChange={(event) =>
-                                setMember(index, 'cost_rate', event.target.value)
+                            onChange={(raw) =>
+                                setMember(index, 'cost_rate', raw)
                             }
                             placeholder="Biaya"
                             style={inputStyle}

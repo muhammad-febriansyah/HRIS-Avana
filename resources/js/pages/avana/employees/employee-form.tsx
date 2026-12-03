@@ -5,7 +5,7 @@ import { useRef, useState } from 'react';
 import EmployeeController from '@/actions/App/Http/Controllers/Avana/EmployeeController';
 import { DatePicker } from '@/components/avana/date-picker';
 import { SearchableSelect } from '@/components/searchable-select';
-import { AIcon, C, card } from '@/lib/avana';
+import { AIcon, C, card, RupiahInput } from '@/lib/avana';
 import {
     BANK_OPTIONS,
     DEFAULT_PASSWORD,
@@ -1385,8 +1385,7 @@ export function EmployeeForm({
                                     setData(
                                         'bpjs_participation_status',
                                         event.target.value as
-                                            | 'not_participant'
-                                            | 'participant',
+                                            'not_participant' | 'participant',
                                     )
                                 }
                                 style={styleFor(
@@ -1397,9 +1396,7 @@ export function EmployeeForm({
                                 <option value="not_participant">
                                     Tidak ikut BPJS
                                 </option>
-                                <option value="participant">
-                                    Ikut BPJS
-                                </option>
+                                <option value="participant">Ikut BPJS</option>
                             </select>
                         </Field>
 
@@ -1409,16 +1406,11 @@ export function EmployeeForm({
                             error={errors.bpjs_registered_wage}
                             hint="Kosongkan jika memakai dasar upah payroll."
                         >
-                            <input
+                            <RupiahInput
                                 id="bpjs_registered_wage"
-                                type="number"
-                                min="0"
                                 value={data.bpjs_registered_wage}
-                                onChange={(event) =>
-                                    setData(
-                                        'bpjs_registered_wage',
-                                        event.target.value,
-                                    )
+                                onChange={(raw) =>
+                                    setData('bpjs_registered_wage', raw)
                                 }
                                 placeholder="Opsional"
                                 style={styleFor(
@@ -1472,7 +1464,9 @@ export function EmployeeForm({
                                                 <input
                                                     type="checkbox"
                                                     checked={checked}
-                                                    disabled={!program.is_active}
+                                                    disabled={
+                                                        !program.is_active
+                                                    }
                                                     onChange={() =>
                                                         setData(
                                                             'bpjs_program_ids',
@@ -1490,7 +1484,9 @@ export function EmployeeForm({
                                                     }
                                                 />
                                                 <span>
-                                                    <strong>{program.name}</strong>
+                                                    <strong>
+                                                        {program.name}
+                                                    </strong>
                                                     <small
                                                         style={{
                                                             display: 'block',

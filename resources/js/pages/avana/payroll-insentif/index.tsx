@@ -425,16 +425,11 @@ function SchemeTab({
                     </div>
                     <div>
                         <label style={label}>Kelipatan</label>
-                        <input
-                            type="number"
-                            min={1}
+                        <RupiahInput
                             style={input}
                             value={form.data.rounding_unit}
-                            onChange={(event) =>
-                                form.setData(
-                                    'rounding_unit',
-                                    event.target.value,
-                                )
+                            onChange={(raw) =>
+                                form.setData('rounding_unit', raw)
                             }
                         />
                     </div>

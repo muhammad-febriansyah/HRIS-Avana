@@ -6,7 +6,16 @@ import {
     storeComponent,
     updateComponent,
 } from '@/actions/App/Http/Controllers/Avana/PayrollKomponenController';
-import { AIcon, ActionBtn, btnOut, btnP, C, card, rp } from '@/lib/avana';
+import {
+    AIcon,
+    ActionBtn,
+    btnOut,
+    btnP,
+    C,
+    card,
+    rp,
+    RupiahInput,
+} from '@/lib/avana';
 import FormulaTab from './formula-tab';
 import type {
     CalcType,
@@ -1939,17 +1948,12 @@ function TierEditor({
                             update(index, 'max_days', e.target.value)
                         }
                     />
-                    <input
+                    <RupiahInput
                         style={input}
-                        type="number"
-                        min={0}
-                        step={1000}
                         placeholder="30000"
-                        aria-label={`Jenjang ${index + 1} rupiah per hari`}
+                        ariaLabel={`Jenjang ${index + 1} rupiah per hari`}
                         value={tier.amount}
-                        onChange={(e) =>
-                            update(index, 'amount', e.target.value)
-                        }
+                        onChange={(raw) => update(index, 'amount', raw)}
                     />
                     <button
                         type="button"

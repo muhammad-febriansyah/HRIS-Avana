@@ -173,6 +173,26 @@ export function digitsOnly(value: string | number | null | undefined): string {
         : String(value).replace(/[^\d]/g, '');
 }
 
+/**
+ * Drops the fractional part of a raw amount coming from the server. Decimal
+ * columns arrive as "150000.00" (or a float), and stripping only the dot would
+ * read that as 15.000.000. A thousand-formatted string such as "1.500" has
+ * three digits after its dot, so it is left alone.
+ */
+export function wholeRupiah(
+    value: string | number | null | undefined,
+): string | number | null | undefined {
+    if (typeof value === 'number') {
+        return Number.isFinite(value) ? Math.trunc(value) : '';
+    }
+
+    if (typeof value === 'string' && /^\d+\.\d{1,2}$/.test(value.trim())) {
+        return value.trim().split('.')[0];
+    }
+
+    return value;
+}
+
 interface RupiahInputProps {
     value: string | number;
     onChange: (rawDigits: string) => void;
@@ -184,6 +204,8 @@ interface RupiahInputProps {
     invalid?: boolean;
     /** Left prefix label. Defaults to "Rp"; pass "" for a plain thousand-separated number (e.g. token counts). */
     prefix?: string;
+    id?: string;
+    ariaLabel?: string;
 }
 
 /**
@@ -199,8 +221,10 @@ export function RupiahInput({
     disabled,
     invalid,
     prefix = 'Rp',
+    id,
+    ariaLabel,
 }: RupiahInputProps) {
-    const raw = digitsOnly(value);
+    const raw = digitsOnly(wholeRupiah(value));
     const display = raw === '' ? '' : Number(raw).toLocaleString('id-ID');
     const hasPrefix = prefix !== '';
 
@@ -222,6 +246,8 @@ export function RupiahInput({
                 </span>
             )}
             <input
+                id={id}
+                aria-label={ariaLabel}
                 type="text"
                 inputMode="numeric"
                 value={display}
