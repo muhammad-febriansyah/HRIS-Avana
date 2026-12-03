@@ -7,6 +7,7 @@ use App\Models\BpjsProgram;
 use App\Models\DayCalcMethod;
 use App\Models\Employee;
 use App\Models\PayrollComponent;
+use App\Models\PayrollComponentTier;
 use App\Models\SalaryChangeSet;
 use App\Models\SalaryGrade;
 use App\Models\SalaryMaster;
@@ -94,13 +95,30 @@ class SalaryMasterController extends Controller
         $components = PayrollComponent::forTenant($tenantId)
             ->where(fn ($query) => $query->whereNull('status')->orWhere('status', 'active'))
             ->orderBy('name')
-            ->get(['id', 'name', 'component_group', 'is_bpjs_base', 'calc_basis'])
+            ->with('tiers')
+            ->get(['id', 'name', 'component_group', 'is_bpjs_base', 'calc_basis', 'tier_counts_late', 'tier_requires_shift', 'tier_rate_mode'])
             ->map(fn (PayrollComponent $c): array => [
                 'id' => $c->id,
                 'name' => $c->name,
                 // Its rupiah comes from the component's own tier table, so the
                 // template only says who gets it.
                 'tiered' => $c->calc_basis === PayrollComponent::BASIS_PER_ON_TIME_DAY,
+                // The table itself, read-only, so HR sees what ticking it pays
+                // without leaving for Master Komponen.
+                'tier_detail' => $c->calc_basis === PayrollComponent::BASIS_PER_ON_TIME_DAY ? [
+                    'tiers' => $c->tiers
+                        ->map(fn (PayrollComponentTier $tier): array => [
+                            'min_days' => $tier->min_days,
+                            'max_days' => $tier->max_days,
+                            'amount' => (float) $tier->amount,
+                        ])
+                        ->values()
+                        ->all(),
+                    // The defaults the payroll run applies to an unset flag.
+                    'mode' => $c->tier_rate_mode ?? PayrollComponent::TIER_RATE_PER_DAY,
+                    'counts_late' => (bool) $c->tier_counts_late,
+                    'requires_shift' => (bool) ($c->tier_requires_shift ?? true),
+                ] : null,
                 'group' => $c->component_group ?? 'penerimaan',
                 'is_bpjs_base' => (bool) $c->is_bpjs_base,
                 'included' => (bool) ($flags[$c->id]->included ?? false),

@@ -258,3 +258,43 @@ it('puts the counting rules back to their defaults when the component stops bein
         ->and($component->tier_counts_late)->toBeFalse()
         ->and($component->tier_requires_shift)->toBeTrue();
 });
+
+it('shows the tier table and its counting rules on the Master Gaji setting screen', function (): void {
+    $component = mealComponent($this, ['tier_counts_late' => true]);
+    $masterId = $this->employee->fresh()->salary_master_id;
+
+    $row = collect(
+        actingAs($this->admin)
+            ->get(route('avana.payroll.master-gaji.setting', $masterId))
+            ->assertOk()
+            ->viewData('page')['props']['components'],
+    )->firstWhere('id', $component->id);
+
+    expect($row['tiered'])->toBeTrue()
+        ->and($row['tier_detail'])->toMatchArray([
+            'mode' => PayrollComponent::TIER_RATE_PER_DAY,
+            'counts_late' => true,
+            'requires_shift' => true,
+        ])
+        ->and($row['tier_detail']['tiers'])->toBe([
+            ['min_days' => 1, 'max_days' => 10, 'amount' => 30000.0],
+            ['min_days' => 11, 'max_days' => 15, 'amount' => 35000.0],
+            ['min_days' => 16, 'max_days' => 20, 'amount' => 40000.0],
+            ['min_days' => 21, 'max_days' => 23, 'amount' => 45000.0],
+            ['min_days' => 24, 'max_days' => null, 'amount' => 50000.0],
+        ]);
+});
+
+it('sends no tier table for a component paid a plain nominal', function (): void {
+    $basic = PayrollComponent::forTenant($this->tenant->id)->where('code', 'BASIC')->firstOrFail();
+    giveMasterComponent($this->employee, $basic, 6_000_000);
+
+    $row = collect(
+        actingAs($this->admin)
+            ->get(route('avana.payroll.master-gaji.setting', $this->employee->fresh()->salary_master_id))
+            ->viewData('page')['props']['components'],
+    )->firstWhere('id', $basic->id);
+
+    expect($row['tiered'])->toBeFalse()
+        ->and($row['tier_detail'])->toBeNull();
+});

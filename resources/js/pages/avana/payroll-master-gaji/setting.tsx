@@ -1,10 +1,11 @@
-import { Head, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm } from '@inertiajs/react';
 import { useState } from 'react';
 import { toast } from 'sonner';
+import PayrollKomponenController from '@/actions/App/Http/Controllers/Avana/PayrollKomponenController';
 import SalaryAssignmentController from '@/actions/App/Http/Controllers/Avana/SalaryAssignmentController';
 import SalaryMasterController from '@/actions/App/Http/Controllers/Avana/SalaryMasterController';
 import { DatePicker } from '@/components/avana/date-picker';
-import { AIcon, C, card, RupiahInput } from '@/lib/avana';
+import { AIcon, C, card, rp, RupiahInput } from '@/lib/avana';
 
 type FlagKey = 'included' | 'is_bpjs_exempt' | 'is_prorate' | 'is_kompensasi';
 
@@ -15,11 +16,127 @@ interface Component {
     is_bpjs_base: boolean;
     /** Paid from its tier table in Master Komponen; no nominal here. */
     tiered: boolean;
+    /** That tier table and its day-counting rules, read-only; null when not tiered. */
+    tier_detail: TierDetail | null;
     included: boolean;
     is_bpjs_exempt: boolean;
     amount: number;
     is_prorate: boolean;
     is_kompensasi: boolean;
+}
+
+interface TierDetail {
+    tiers: { min_days: number; max_days: number | null; amount: number }[];
+    /** per_day: rate × days; per_month: the band's figure once. */
+    mode: 'per_day' | 'per_month';
+    counts_late: boolean;
+    requires_shift: boolean;
+}
+
+/** "1–10 hari", "24 hari ke atas" — the band as Master Komponen applies it. */
+function tierBand(tier: TierDetail['tiers'][number]): string {
+    if (tier.max_days === null) {
+        return `${tier.min_days} hari ke atas`;
+    }
+
+    return tier.min_days === tier.max_days
+        ? `${tier.min_days} hari`
+        : `${tier.min_days}–${tier.max_days} hari`;
+}
+
+/**
+ * The tier table behind a Per Hari Tepat Waktu component, shown under its row
+ * so HR sees what the employee is paid without opening Master Komponen.
+ */
+function TierDetailPanel({ detail }: { detail: TierDetail }) {
+    const perDay = detail.mode !== 'per_month';
+    const rules = [
+        detail.counts_late
+            ? 'Hari telat ikut dihitung'
+            : 'Hanya hari tepat waktu (telat tidak dihitung)',
+        detail.requires_shift
+            ? 'Wajib ada jadwal shift'
+            : 'Hari tanpa jadwal shift ikut dihitung',
+    ];
+
+    return (
+        <div
+            style={{
+                margin: '2px 0 4px 26px',
+                padding: '10px 12px',
+                background: '#FAFBFD',
+                border: `1px solid ${C.line}`,
+                borderRadius: 8,
+                fontSize: 12.5,
+                color: C.muted,
+            }}
+        >
+            {detail.tiers.length === 0 ? (
+                <div style={{ color: C.red }}>
+                    Tabel jenjang masih kosong — komponen ini belum membayar apa
+                    pun.
+                </div>
+            ) : (
+                <table style={{ borderCollapse: 'collapse', width: '100%' }}>
+                    <thead>
+                        <tr>
+                            <th
+                                style={{
+                                    textAlign: 'left',
+                                    fontWeight: 600,
+                                    paddingBottom: 4,
+                                }}
+                            >
+                                Hari tepat waktu di periode
+                            </th>
+                            <th
+                                style={{
+                                    textAlign: 'right',
+                                    fontWeight: 600,
+                                    paddingBottom: 4,
+                                }}
+                            >
+                                {perDay
+                                    ? 'Dibayar per hari'
+                                    : 'Dibayar per bulan'}
+                            </th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {detail.tiers.map((tier) => (
+                            <tr key={`${tier.min_days}-${tier.max_days}`}>
+                                <td style={{ padding: '3px 0', color: C.text }}>
+                                    {tierBand(tier)}
+                                </td>
+                                <td
+                                    style={{
+                                        padding: '3px 0',
+                                        textAlign: 'right',
+                                        color: C.text,
+                                        fontWeight: 500,
+                                    }}
+                                >
+                                    {rp(tier.amount)}
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            )}
+            <div style={{ marginTop: 8 }}>
+                {rules.join(' · ')}.{' '}
+                {perDay
+                    ? 'Contoh: 20 hari tepat waktu = 20 × nominal jenjang yang memuat 20 hari.'
+                    : 'Nominal jenjang dibayar sekali sebulan sesuai jumlah hari tepat waktu.'}{' '}
+                <Link
+                    href={PayrollKomponenController.index()}
+                    style={{ color: C.primary, fontWeight: 500 }}
+                >
+                    Ubah di Master Komponen
+                </Link>
+            </div>
+        </div>
+    );
 }
 
 interface BpjsProgram {
@@ -50,42 +167,48 @@ function MembershipRow({
     return (
         <div
             style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: 9,
-                fontSize: 13,
-                color: C.text,
                 padding: '8px 6px',
                 borderBottom: `1px solid ${C.line}`,
             }}
         >
-            <input
-                type="checkbox"
-                checked={c.included}
-                onChange={(e) => onToggle(e.target.checked)}
-                style={{ cursor: 'pointer' }}
-            />
-            <span style={{ flex: 1 }}>{c.name}</span>
-            {c.included && c.tiered && (
-                <span style={{ fontSize: 12, color: C.muted }}>
-                    Nominal dari tabel jenjang (Master Komponen)
-                </span>
-            )}
-            {c.included && !c.tiered && (
-                <div
-                    style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: 4,
-                    }}
-                >
-                    <RupiahInput
-                        style={{ ...input, width: 140, textAlign: 'right' }}
-                        value={amount}
-                        onChange={onAmount}
-                    />
-                </div>
-            )}
+            <div
+                style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 9,
+                    fontSize: 13,
+                    color: C.text,
+                }}
+            >
+                <input
+                    type="checkbox"
+                    checked={c.included}
+                    onChange={(e) => onToggle(e.target.checked)}
+                    style={{ cursor: 'pointer' }}
+                />
+                <span style={{ flex: 1 }}>{c.name}</span>
+                {c.tiered && (
+                    <span style={{ fontSize: 12, color: C.muted }}>
+                        Nominal dari tabel jenjang (Master Komponen)
+                    </span>
+                )}
+                {c.included && !c.tiered && (
+                    <div
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 4,
+                        }}
+                    >
+                        <RupiahInput
+                            style={{ ...input, width: 140, textAlign: 'right' }}
+                            value={amount}
+                            onChange={onAmount}
+                        />
+                    </div>
+                )}
+            </div>
+            {c.tier_detail && <TierDetailPanel detail={c.tier_detail} />}
         </div>
     );
 }
