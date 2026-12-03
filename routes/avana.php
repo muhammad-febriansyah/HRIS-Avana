@@ -574,6 +574,9 @@ Route::middleware(['auth', 'verified', EnsureAvanaAccess::class, LogPageActivity
     // Per-tenant late-penalty tiers ("10–30 menit: Rp20.000").
     Route::post('sanksi/aturan', [AttendancePenaltyController::class, 'storeRule'])->name('sanksi.aturan.store');
     Route::delete('sanksi/aturan/{rule}', [AttendancePenaltyController::class, 'destroyRule'])->name('sanksi.aturan.destroy');
+    // Per-tenant Alpa fine bands, optionally narrowed to chosen employees.
+    Route::post('sanksi/aturan-alpa', [AttendancePenaltyController::class, 'storeAbsenceRule'])->name('sanksi.aturan-alpa.store');
+    Route::delete('sanksi/aturan-alpa/{absenceRule}', [AttendancePenaltyController::class, 'destroyAbsenceRule'])->name('sanksi.aturan-alpa.destroy');
     Route::delete('sanksi/{penalty}', [AttendancePenaltyController::class, 'destroy'])->name('sanksi.destroy');
 
     // Visiting pekerjaan (field visits)

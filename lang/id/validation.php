@@ -295,6 +295,12 @@ return [
         'remove_image' => 'Hapus foto',
         'parent_id' => 'Komentar induk',
         'per_page' => 'Jumlah per halaman',
+        'min_days' => 'Hari awal',
+        'max_days' => 'Hari akhir',
+        'mode' => 'Mode',
+        'replaces_proration' => 'Gantikan potongan proporsional',
+        'employee_ids' => 'Karyawan',
+        'employee_ids.*' => 'Karyawan',
     ],
 
 ];

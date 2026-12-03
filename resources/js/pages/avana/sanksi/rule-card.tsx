@@ -11,7 +11,14 @@ import {
     RupiahInput,
     thCell,
 } from '@/lib/avana';
-import { fieldLabelStyle, inputStyle } from './components';
+import {
+    FieldError,
+    fieldLabelStyle,
+    inputStyle,
+    LargeDialog,
+    twoColumns,
+    withError,
+} from './components';
 import type { PenaltyRule } from './types';
 
 /**
@@ -27,6 +34,7 @@ export function RuleCard({
     gaps: { from: number; to: number }[];
 }) {
     const [editing, setEditing] = useState<PenaltyRule | null>(null);
+    const [open, setOpen] = useState(false);
 
     const form = useForm({
         id: '' as string | number,
@@ -48,6 +56,13 @@ export function RuleCard({
             is_active: true,
         });
         form.clearErrors();
+        setOpen(true);
+    };
+
+    const close = () => {
+        setOpen(false);
+        setEditing(null);
+        form.clearErrors();
     };
 
     const startEdit = (rule: PenaltyRule) => {
@@ -62,45 +77,30 @@ export function RuleCard({
             is_active: rule.is_active,
         });
         form.clearErrors();
+        setOpen(true);
     };
 
     const submit = () => {
-        router.post(
-            AttendancePenaltyController.storeRule().url,
-            {
-                id: form.data.id === '' ? null : Number(form.data.id),
-                min_minutes: Number(form.data.min_minutes || 0),
-                // Blank = the open-ended last tier.
-                max_minutes:
-                    form.data.max_minutes === ''
-                        ? null
-                        : Number(form.data.max_minutes),
-                penalty_type: form.data.penalty_type,
-                amount: Number(form.data.amount || 0),
-                is_active: form.data.is_active,
-            },
-            {
-                preserveScroll: true,
-                onSuccess: startNew,
-                onError: (errors) =>
-                    toast.error(
-                        errors.max_minutes ??
-                            errors.min_minutes ??
-                            errors.amount ??
-                            'Periksa isian aturan denda',
-                    ),
-            },
-        );
+        form.transform((data) => ({
+            id: data.id === '' ? null : Number(data.id),
+            min_minutes: Number(data.min_minutes || 0),
+            // Blank = the open-ended last tier.
+            max_minutes:
+                data.max_minutes === '' ? null : Number(data.max_minutes),
+            penalty_type: data.penalty_type,
+            amount: Number(data.amount || 0),
+            is_active: data.is_active,
+        }));
+        form.post(AttendancePenaltyController.storeRule().url, {
+            preserveScroll: true,
+            onSuccess: close,
+            onError: () => toast.error('Periksa isian aturan denda'),
+        });
     };
 
     const remove = (rule: PenaltyRule) =>
         router.delete(AttendancePenaltyController.destroyRule(rule.id).url, {
             preserveScroll: true,
-            onSuccess: () => {
-                if (editing?.id === rule.id) {
-                    startNew();
-                }
-            },
         });
 
     const band = (rule: PenaltyRule) =>
@@ -153,6 +153,10 @@ export function RuleCard({
                         dari menit awal sampai dengan menit akhir”.
                     </div>
                 </div>
+                <button type="button" style={btnP} onClick={startNew}>
+                    <AIcon name="plus" size={15} color="#fff" />
+                    Tambah Aturan
+                </button>
             </div>
 
             {gaps.length > 0 && (
@@ -181,7 +185,7 @@ export function RuleCard({
                 </div>
             )}
 
-            <div style={{ overflowX: 'auto', marginBottom: 16 }}>
+            <div style={{ overflowX: 'auto' }}>
                 <table style={{ width: '100%', borderCollapse: 'collapse' }}>
                     <thead>
                         <tr>
@@ -206,7 +210,7 @@ export function RuleCard({
                                         fontSize: 13,
                                     }}
                                 >
-                                    Belum ada aturan. Tambahkan di bawah, mis.
+                                    Belum ada aturan. Klik “Tambah Aturan”, mis.
                                     10–30 menit Rp20.000.
                                 </td>
                             </tr>
@@ -294,96 +298,122 @@ export function RuleCard({
                 </table>
             </div>
 
-            <div
-                style={{
-                    display: 'grid',
-                    gridTemplateColumns:
-                        'repeat(auto-fit, minmax(150px, 1fr)) auto',
-                    gap: 12,
-                    alignItems: 'end',
-                }}
-            >
-                <div>
-                    <span style={fieldLabelStyle}>
-                        Terlambat lebih dari (menit)
-                    </span>
-                    <input
-                        style={inputStyle}
-                        type="number"
-                        min="0"
-                        value={form.data.min_minutes}
-                        onChange={(event) =>
-                            form.setData('min_minutes', event.target.value)
-                        }
-                        placeholder="10"
-                    />
-                </div>
-                <div>
-                    <span style={fieldLabelStyle}>Sampai (menit)</span>
-                    <input
-                        style={inputStyle}
-                        type="number"
-                        min="1"
-                        value={form.data.max_minutes}
-                        onChange={(event) =>
-                            form.setData('max_minutes', event.target.value)
-                        }
-                        placeholder="30 — kosongkan = seterusnya"
-                    />
-                </div>
-                <div>
-                    <span style={fieldLabelStyle}>Jenis</span>
-                    <select
-                        style={inputStyle}
-                        value={form.data.penalty_type}
-                        onChange={(event) =>
-                            form.setData('penalty_type', event.target.value)
-                        }
-                    >
-                        <option value="deduction">Potong gaji</option>
-                        <option value="warning">Peringatan saja</option>
-                    </select>
-                </div>
-                <div>
-                    <span style={fieldLabelStyle}>Nominal (Rp)</span>
-                    <RupiahInput
-                        disabled={form.data.penalty_type !== 'deduction'}
-                        value={form.data.amount}
-                        onChange={(raw) => form.setData('amount', raw)}
-                        placeholder="20.000"
-                    />
-                </div>
-                <button style={btnP} onClick={submit}>
-                    <AIcon
-                        name={editing ? 'save' : 'plus'}
-                        size={15}
-                        color="#fff"
-                    />
-                    {editing ? 'Simpan Perubahan' : 'Tambah Aturan'}
-                </button>
-            </div>
-
-            {editing && (
-                <button
-                    onClick={startNew}
-                    style={{
-                        marginTop: 10,
-                        border: 'none',
-                        background: 'transparent',
-                        color: C.muted,
-                        fontSize: 12.5,
-                        cursor: 'pointer',
-                        padding: 0,
-                    }}
-                >
-                    Batal mengubah {band(editing)}
-                </button>
-            )}
-
             <div style={{ fontSize: 12.5, color: C.faint, marginTop: 12 }}>
                 Denda bertipe “potong gaji” otomatis masuk potongan payroll pada
                 periode yang memuat tanggalnya.
             </div>
+
+            {open && (
+                <LargeDialog
+                    title={
+                        editing
+                            ? `Ubah Aturan ${band(editing)}`
+                            : 'Tambah Aturan Denda Keterlambatan'
+                    }
+                    description="Rentang dibaca “lebih dari menit awal sampai dengan menit akhir”: 10–30 berarti menit ke-11 sampai ke-30."
+                    submitLabel={editing ? 'Simpan Perubahan' : 'Tambah Aturan'}
+                    submitIcon={editing ? 'save' : 'plus'}
+                    processing={form.processing}
+                    onClose={close}
+                    onSubmit={submit}
+                >
+                    <div style={twoColumns}>
+                        <div>
+                            <label style={fieldLabelStyle}>
+                                Terlambat lebih dari (menit)
+                            </label>
+                            <input
+                                style={withError(
+                                    inputStyle,
+                                    !!form.errors.min_minutes,
+                                )}
+                                type="number"
+                                min="0"
+                                value={form.data.min_minutes}
+                                onChange={(event) =>
+                                    form.setData(
+                                        'min_minutes',
+                                        event.target.value,
+                                    )
+                                }
+                                placeholder="10"
+                                autoFocus
+                            />
+                            <FieldError message={form.errors.min_minutes} />
+                        </div>
+                        <div>
+                            <label style={fieldLabelStyle}>
+                                Sampai (menit)
+                            </label>
+                            <input
+                                style={withError(
+                                    inputStyle,
+                                    !!form.errors.max_minutes,
+                                )}
+                                type="number"
+                                min="1"
+                                value={form.data.max_minutes}
+                                onChange={(event) =>
+                                    form.setData(
+                                        'max_minutes',
+                                        event.target.value,
+                                    )
+                                }
+                                placeholder="30 — kosongkan = seterusnya"
+                            />
+                            <FieldError message={form.errors.max_minutes} />
+                        </div>
+                        <div>
+                            <label style={fieldLabelStyle}>Jenis</label>
+                            <select
+                                style={inputStyle}
+                                value={form.data.penalty_type}
+                                onChange={(event) =>
+                                    form.setData(
+                                        'penalty_type',
+                                        event.target.value,
+                                    )
+                                }
+                            >
+                                <option value="deduction">Potong gaji</option>
+                                <option value="warning">Peringatan saja</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label style={fieldLabelStyle}>Nominal (Rp)</label>
+                            <RupiahInput
+                                disabled={
+                                    form.data.penalty_type !== 'deduction'
+                                }
+                                value={form.data.amount}
+                                onChange={(raw) => form.setData('amount', raw)}
+                                placeholder="20.000"
+                                invalid={!!form.errors.amount}
+                            />
+                            <FieldError message={form.errors.amount} />
+                        </div>
+                    </div>
+                    <label
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            gap: 8,
+                            fontSize: 13,
+                            color: C.text,
+                            cursor: 'pointer',
+                        }}
+                    >
+                        <input
+                            type="checkbox"
+                            checked={form.data.is_active}
+                            onChange={(event) =>
+                                form.setData('is_active', event.target.checked)
+                            }
+                        />
+                        Aturan aktif
+                    </label>
+                </LargeDialog>
+            )}
         </div>
     );
 }

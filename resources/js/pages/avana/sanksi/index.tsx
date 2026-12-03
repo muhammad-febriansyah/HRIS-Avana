@@ -1,4 +1,4 @@
-import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import { Head, router, useForm, usePage } from '@inertiajs/react';
 import type { FormEvent } from 'react';
 import { useEffect, useRef, useState } from 'react';
 import { toast } from 'sonner';
@@ -14,25 +14,35 @@ import {
     rp,
     thCell,
 } from '@/lib/avana';
+import { AbsenceRuleCard } from './absence-rule-card';
 import {
     ConfirmModal,
     FieldError,
+    LargeDialog,
     fieldLabelStyle,
     filterSelectStyle,
-    inputStyle,
     pageItems,
     PenaltyBadge,
     ViolationBadge,
-    withError,
 } from './components';
 import { RuleCard } from './rule-card';
-import { violationOptions } from './types';
-import type { FlashProps, PenaltyRow, SanksiIndexProps } from './types';
+import { SanksiFields } from './sanksi-form';
+import { emptyPenaltyForm, violationOptions } from './types';
+import type {
+    FlashProps,
+    PenaltyFormData,
+    PenaltyRow,
+    SanksiIndexProps,
+} from './types';
 
 export default function SanksiIndex({
     penalties,
+    employees,
     rules,
     rule_gaps,
+    absence_rules,
+    absence_rule_gaps,
+    auto_alpa_enabled,
     filters,
 }: SanksiIndexProps) {
     const { flash } = usePage<FlashProps>().props;
@@ -43,7 +53,9 @@ export default function SanksiIndex({
     const [confirm, setConfirm] = useState<PenaltyRow | null>(null);
     const isFirstSearch = useRef(true);
 
+    const [createOpen, setCreateOpen] = useState(false);
     const generateForm = useForm({ start_date: '', end_date: '' });
+    const createForm = useForm<PenaltyFormData>({ ...emptyPenaltyForm });
 
     useEffect(() => {
         if (flash?.success) {
@@ -102,6 +114,24 @@ export default function SanksiIndex({
         event.preventDefault();
         generateForm.submit(AttendancePenaltyController.generate(), {
             onSuccess: () => closeGenerate(),
+        });
+    };
+
+    const openCreate = () => {
+        createForm.setData({ ...emptyPenaltyForm });
+        createForm.clearErrors();
+        setCreateOpen(true);
+    };
+
+    const closeCreate = () => {
+        setCreateOpen(false);
+        createForm.clearErrors();
+    };
+
+    const submitCreate = () => {
+        createForm.submit(AttendancePenaltyController.store(), {
+            preserveScroll: true,
+            onSuccess: () => closeCreate(),
         });
     };
 
@@ -174,17 +204,21 @@ export default function SanksiIndex({
                             <AIcon name="wand-sparkles" size={16} />
                             Generate dari Absensi
                         </button>
-                        <Link
-                            href={AttendancePenaltyController.create()}
-                            style={{ ...btnP, textDecoration: 'none' }}
-                        >
+                        <button type="button" onClick={openCreate} style={btnP}>
                             <AIcon name="plus" size={16} color="#fff" />
                             Tambah Sanksi
-                        </Link>
+                        </button>
                     </div>
                 </div>
 
                 <RuleCard rules={rules} gaps={rule_gaps} />
+
+                <AbsenceRuleCard
+                    rules={absence_rules}
+                    gaps={absence_rule_gaps}
+                    employees={employees}
+                    autoAlpaEnabled={auto_alpa_enabled}
+                />
 
                 {/* Table card */}
                 <div
@@ -740,6 +774,27 @@ export default function SanksiIndex({
                         </div>
                     </form>
                 </div>
+            )}
+
+            {createOpen && (
+                <LargeDialog
+                    title="Tambah Sanksi"
+                    description="Sanksi manual untuk satu karyawan pada satu tanggal. Sanksi bertipe Potongan masuk payroll pada periode yang memuat tanggalnya."
+                    submitLabel="Simpan Sanksi"
+                    submitIcon="plus"
+                    processing={createForm.processing}
+                    onClose={closeCreate}
+                    onSubmit={submitCreate}
+                    scrollBody={false}
+                >
+                    <SanksiFields
+                        form={createForm}
+                        employees={employees}
+                        alpaRulesExist={absence_rules.some(
+                            (rule) => rule.is_active,
+                        )}
+                    />
+                </LargeDialog>
             )}
 
             {/* Confirm delete modal */}
