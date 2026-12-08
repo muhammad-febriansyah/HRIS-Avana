@@ -24,7 +24,6 @@ use App\Models\OvertimeRequest;
 use App\Models\OvertimeSalaryBand;
 use App\Models\Payday;
 use App\Models\PayrollComponent;
-use App\Models\PayrollComponentTier;
 use App\Models\PayrollCorrection;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
@@ -34,6 +33,7 @@ use App\Models\PtkpRate;
 use App\Models\SalaryMaster;
 use App\Models\SalaryMasterBpjsProgram;
 use App\Models\SalaryMasterComponent;
+use App\Models\SalaryMasterComponentTier;
 use App\Models\SalaryRapel;
 use App\Models\TaxProfile;
 use App\Models\Tenant;
@@ -2444,14 +2444,14 @@ class PayrollController extends Controller
             $counted .= ($onTime['requires_shift'] ?? true) ? ' berjadwal shift' : '';
 
             if ($onTime['min_days'] === null) {
-                return sprintf('%d %s — belum mencapai jenjang pertama, jadi belum ada uang. Tabel: Payroll → Master Komponen.', $onTime['days'], $counted);
+                return sprintf('%d %s — belum mencapai jenjang pertama, jadi belum ada uang. Tabel: Payroll → Master Gaji.', $onTime['days'], $counted);
             }
 
             $band = sprintf('jenjang %d–%s hari', $onTime['min_days'], $onTime['max_days'] !== null ? (string) $onTime['max_days'] : 'seterusnya');
 
             return ($onTime['mode'] ?? PayrollComponent::TIER_RATE_PER_DAY) === PayrollComponent::TIER_RATE_PER_MONTH
-                ? sprintf('%d %s masuk %s: Rp %s sebulan. Tabel: Payroll → Master Komponen.', $onTime['days'], $counted, $band, number_format((float) $onTime['rate'], 0, ',', '.'))
-                : sprintf('%d %s × Rp %s (%s). Tabel: Payroll → Master Komponen.', $onTime['days'], $counted, number_format((float) $onTime['rate'], 0, ',', '.'), $band);
+                ? sprintf('%d %s masuk %s: Rp %s sebulan. Tabel: Payroll → Master Gaji.', $onTime['days'], $counted, $band, number_format((float) $onTime['rate'], 0, ',', '.'))
+                : sprintf('%d %s × Rp %s (%s). Tabel: Payroll → Master Gaji.', $onTime['days'], $counted, number_format((float) $onTime['rate'], 0, ',', '.'), $band);
         }
 
         if ($row['name'] === 'Lembur') {
@@ -2952,8 +2952,35 @@ class PayrollController extends Controller
             ->where('employee_id', $employee->id)
             ->inForce()
             ->effectiveOn($period->end_date)
-            ->with('component.tiers')
+            ->with('component')
             ->get();
+
+        $masterComponents = $master !== null
+            ? SalaryMasterComponent::query()
+                ->where('salary_master_id', $master->id)
+                ->where('included', true)
+                ->with(['component', 'tiers'])
+                ->get()
+            : collect();
+
+        $tierMasterIds = $salaryComponents
+            ->filter(fn (EmployeeSalaryComponent $row): bool => $row->component?->calc_basis === PayrollComponent::BASIS_PER_ON_TIME_DAY && $row->salary_master_id !== null)
+            ->pluck('salary_master_id')
+            ->map(fn ($id): int => (int) $id)
+            ->reject(fn (int $id): bool => $master !== null && $id === (int) $master->id)
+            ->unique()
+            ->values();
+
+        $extraTierRows = $tierMasterIds->isEmpty()
+            ? collect()
+            : SalaryMasterComponent::query()
+                ->whereIn('salary_master_id', $tierMasterIds)
+                ->where('included', true)
+                ->with('tiers')
+                ->get()
+                ->keyBy(fn (SalaryMasterComponent $row): string => $row->salary_master_id.':'.$row->payroll_component_id);
+
+        $masterTiersByComponent = $masterComponents->keyBy('payroll_component_id');
 
         $salarySources = $salaryComponents->map(fn (EmployeeSalaryComponent $row): array => [
             'id' => $row->id,
@@ -3004,9 +3031,14 @@ class PayrollController extends Controller
                 $basicFollowsAttendance = true;
             }
 
+            $rowMasterId = $salaryComponent->salary_master_id !== null ? (int) $salaryComponent->salary_master_id : null;
+            $rowTiers = ($rowMasterId !== null && ($master === null || $rowMasterId !== (int) $master->id))
+                ? ($extraTierRows->get($rowMasterId.':'.$component->id)?->tiers ?? collect())
+                : ($masterTiersByComponent->get($component->id)?->tiers ?? collect());
+
             if ($component->basis_type !== null) {
                 [$amount, $proratable] = $this->derivedComponentAmount($component, $employee, (float) $salaryComponent->amount, $presentDays, $overtimeHours, $tenantId, $period->end_date, $absentDays);
-                $amount = $this->onTimeAllowance($component, $countTierDays, $amount, $onTimeAllowances);
+                $amount = $this->onTimeAllowance($component, $rowTiers, $countTierDays, $amount, $onTimeAllowances);
                 $this->trackAbsentDayCut($component, (float) $salaryComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
                 $this->collectComponent($component, $amount, $proratable, $earnings, $deductions, $basic, $overtimeBasis, $bpjsBasis, $hasBpjsBaseComponent, (bool) $salaryComponent->is_bpjs_exempt);
             } else {
@@ -3018,7 +3050,7 @@ class PayrollController extends Controller
                     $this->percentageBase($component, $employee, $tenantId, $period->end_date),
                     $absentDays,
                 );
-                $amount = $this->onTimeAllowance($component, $countTierDays, $amount, $onTimeAllowances);
+                $amount = $this->onTimeAllowance($component, $rowTiers, $countTierDays, $amount, $onTimeAllowances);
                 $this->trackAbsentDayCut($component, (float) $salaryComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
                 $proratable = ! in_array($component->calc_basis, PayrollComponent::ATTENDANCE_BASES, true);
 
@@ -3032,12 +3064,6 @@ class PayrollController extends Controller
         // nominal (falling back to its dasar perhitungan / Nilai Komponen
         // mapping); the template's prorate flag governs mid-period scaling.
         if ($master !== null) {
-            $masterComponents = SalaryMasterComponent::query()
-                ->where('salary_master_id', $master->id)
-                ->where('included', true)
-                ->with('component.tiers')
-                ->get();
-
             foreach ($masterComponents as $masterComponent) {
                 $component = $masterComponent->component;
 
@@ -3085,7 +3111,7 @@ class PayrollController extends Controller
                     );
                 }
 
-                $amount = $this->onTimeAllowance($component, $countTierDays, $amount, $onTimeAllowances);
+                $amount = $this->onTimeAllowance($component, $masterComponent->tiers, $countTierDays, $amount, $onTimeAllowances);
                 $this->trackAbsentDayCut($component, (float) $masterComponent->amount, $absentDays, $amount, $absentDayCuts, $hasAbsentDayRate);
 
                 // is_prorate scales the amount now by the master's Jumlah Hari /
@@ -3883,10 +3909,11 @@ class PayrollController extends Controller
      * sum. Other components keep the amount they were given. A count below the
      * first band (or no table at all) pays nothing.
      *
+     * @param  Collection<int, SalaryMasterComponentTier>  $tiers
      * @param  Closure(bool, bool): int  $countDays
      * @param  list<array{name: string, days: int, rate: float, min_days: int|null, max_days: int|null, amount: float, mode: string, counts_late: bool, requires_shift: bool}>  $lines
      */
-    private function onTimeAllowance(PayrollComponent $component, Closure $countDays, float $amount, array &$lines): float
+    private function onTimeAllowance(PayrollComponent $component, Collection $tiers, Closure $countDays, float $amount, array &$lines): float
     {
         if ($component->calc_basis !== PayrollComponent::BASIS_PER_ON_TIME_DAY) {
             return $amount;
@@ -3897,7 +3924,7 @@ class PayrollController extends Controller
         $mode = $component->tier_rate_mode ?? PayrollComponent::TIER_RATE_PER_DAY;
         $days = $countDays($countsLate, (bool) $requiresShift);
 
-        $tier = $component->tiers->first(fn (PayrollComponentTier $band): bool => $band->covers($days));
+        $tier = $tiers->first(fn (SalaryMasterComponentTier $band): bool => $band->covers($days));
         $rate = $tier !== null ? (float) $tier->amount : 0.0;
         $total = $mode === PayrollComponent::TIER_RATE_PER_MONTH ? round($rate) : round($rate * $days);
 

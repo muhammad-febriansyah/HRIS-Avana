@@ -33,9 +33,9 @@ export interface IpSuggestion {
     employees: number;
 }
 
-/** A router BSSID employees' phones reported at a work location. */
+/** A WiFi network (SSID and/or router BSSID) employees' phones reported at a work location. */
 export interface BssidSuggestion {
-    bssid: string;
+    bssid: string | null;
     ssid: string | null;
     employees: number;
     seen: number;

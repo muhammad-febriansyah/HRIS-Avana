@@ -8,19 +8,21 @@ use App\Models\PayrollComponent;
 use App\Models\PayrollPeriod;
 use App\Models\PayrollRun;
 use App\Models\PayrollRunItem;
+use App\Models\SalaryMaster;
+use App\Models\SalaryMasterComponent;
 use App\Models\Shift;
 use App\Models\ShiftSchedule;
 use App\Models\Tenant;
 use App\Models\User;
 use Database\Seeders\AvanaDemoSeeder;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 
 use function Pest\Laravel\actingAs;
 
 /**
- * "Per Hari Tepat Waktu (berjenjang)": a meal allowance set up in Master
- * Komponen, paid per on-time day at the rate of the band the employee's
- * count of such days falls in, and handed out through Master Gaji.
+ * "Per Hari Tepat Waktu (berjenjang)": a meal allowance whose counting rules
+ * live in Master Komponen while its tier rate table is priced per Master Gaji.
  */
 beforeEach(function (): void {
     $this->withoutVite();
@@ -49,8 +51,29 @@ function mealTiers(): array
     ];
 }
 
-/** Create the component through Master Komponen and put it on the employee's Master Gaji. */
-function mealComponent(object $ctx, array $options = []): PayrollComponent
+/** Save a tiered component's band table onto a Master Gaji through its setting endpoint. */
+function saveMasterTiers(object $ctx, SalaryMaster $master, PayrollComponent $component, array $tiers, bool $included = true): TestResponse
+{
+    return actingAs($ctx->admin)->put(route('avana.payroll.master-gaji.update', $master), [
+        'code' => $master->code,
+        'category' => $master->category,
+        'is_active' => true,
+        'components' => [
+            [
+                'payroll_component_id' => $component->id,
+                'included' => $included,
+                'is_bpjs_exempt' => false,
+                'is_prorate' => false,
+                'is_kompensasi' => false,
+                'amount' => 0,
+                'tiers' => $tiers,
+            ],
+        ],
+    ]);
+}
+
+/** Create the component in Master Komponen and price its tier table on the employee's Master Gaji. */
+function mealComponent(object $ctx, array $options = [], ?array $tiers = null): PayrollComponent
 {
     actingAs($ctx->admin)
         ->post(route('avana.payroll.komponen.component.store'), [
@@ -61,15 +84,18 @@ function mealComponent(object $ctx, array $options = []): PayrollComponent
             'basis_type' => 'fixed',
             'is_taxable' => true,
             'show_on_slip' => true,
-            'tiers' => mealTiers(),
             ...$options,
         ])
         ->assertSessionHasNoErrors()
         ->assertSessionHas('success');
 
     $component = PayrollComponent::forTenant($ctx->tenant->id)->where('code', 'UM-TIM')->firstOrFail();
-    giveMasterComponent($ctx->employee, $component, 0);
+    $master = giveMasterComponent($ctx->employee, $component, 0);
     EmployeeSalaryComponent::where('employee_id', $ctx->employee->id)->where('payroll_component_id', $component->id)->delete();
+
+    saveMasterTiers($ctx, $master, $component, $tiers ?? mealTiers())
+        ->assertSessionHasNoErrors()
+        ->assertSessionHas('success');
 
     return $component;
 }
@@ -119,12 +145,17 @@ function earningLine(PayrollRunItem $item, string $name): ?float
     return $row === null ? null : (float) $row['amount'];
 }
 
-it('saves the tier table with the component in Master Komponen', function (): void {
+it('saves the tier table on Master Gaji rather than Master Komponen', function (): void {
     $component = mealComponent($this);
+    $masterRow = SalaryMasterComponent::query()
+        ->where('salary_master_id', $this->employee->fresh()->salary_master_id)
+        ->where('payroll_component_id', $component->id)
+        ->with('tiers')
+        ->firstOrFail();
 
     expect($component->calc_basis)->toBe(PayrollComponent::BASIS_PER_ON_TIME_DAY)
         ->and($component->is_fixed)->toBeFalse()
-        ->and($component->tiers->map(fn ($tier): array => [$tier->min_days, $tier->max_days, (float) $tier->amount])->all())
+        ->and($masterRow->tiers->map(fn ($tier): array => [$tier->min_days, $tier->max_days, (float) $tier->amount])->all())
         ->toBe([[1, 10, 30000.0], [11, 15, 35000.0], [16, 20, 40000.0], [21, 23, 45000.0], [24, null, 50000.0]]);
 });
 
@@ -157,10 +188,13 @@ it('pays nothing below the first band', function (): void {
     actingAs($this->admin)->post(route('avana.payroll.komponen.component.store'), [
         'code' => 'UM-LEADER', 'name' => 'Uang Makan Leader', 'group' => 'penerimaan',
         'calc_basis' => PayrollComponent::BASIS_PER_ON_TIME_DAY, 'basis_type' => 'fixed', 'show_on_slip' => true,
-        'tiers' => [['min_days' => 16, 'max_days' => 20, 'amount' => 60000]],
     ])->assertSessionHasNoErrors();
+
     $leader = PayrollComponent::forTenant($this->tenant->id)->where('code', 'UM-LEADER')->firstOrFail();
-    giveMasterComponent($this->employee, $leader, 0);
+    $master = giveMasterComponent($this->employee, $leader, 0);
+    saveMasterTiers($this, $master, $leader, [['min_days' => 16, 'max_days' => 20, 'amount' => 60000]])
+        ->assertSessionHasNoErrors();
+
     rosteredAttendance($this, array_fill(0, 10, ['present', true]));
 
     $item = onTimeRun($this);
@@ -169,34 +203,41 @@ it('pays nothing below the first band', function (): void {
         ->and($item->calculation_snapshot['on_time_allowances'][0]['min_days'])->toBeNull();
 });
 
-it('refuses overlapping bands, a missing table and a deduction', function (): void {
+it('refuses tiers in Master Komponen, overlapping bands in Master Gaji, and a deduction', function (): void {
     $base = ['name' => 'Uang Makan', 'basis_type' => 'fixed', 'calc_basis' => PayrollComponent::BASIS_PER_ON_TIME_DAY];
 
     actingAs($this->admin)->post(route('avana.payroll.komponen.component.store'), [
         ...$base, 'code' => 'UM-A', 'group' => 'penerimaan',
-        'tiers' => [['min_days' => 1, 'max_days' => 12, 'amount' => 30000], ['min_days' => 11, 'max_days' => 15, 'amount' => 35000]],
+        'tiers' => mealTiers(),
     ])->assertSessionHasErrors('tiers');
 
     actingAs($this->admin)->post(route('avana.payroll.komponen.component.store'), [
-        ...$base, 'code' => 'UM-B', 'group' => 'penerimaan', 'tiers' => [],
-    ])->assertSessionHasErrors('tiers');
-
-    actingAs($this->admin)->post(route('avana.payroll.komponen.component.store'), [
-        ...$base, 'code' => 'UM-C', 'group' => 'potongan', 'tiers' => mealTiers(),
+        ...$base, 'code' => 'UM-C', 'group' => 'potongan',
     ])->assertSessionHasErrors('calc_basis');
 
-    expect(PayrollComponent::forTenant($this->tenant->id)->whereIn('code', ['UM-A', 'UM-B', 'UM-C'])->pluck('code')->all())->toBe([]);
+    expect(PayrollComponent::forTenant($this->tenant->id)->whereIn('code', ['UM-A', 'UM-C'])->pluck('code')->all())->toBe([]);
+
+    $component = mealComponent($this);
+    $master = SalaryMaster::findOrFail($this->employee->fresh()->salary_master_id);
+
+    saveMasterTiers($this, $master, $component, [
+        ['min_days' => 1, 'max_days' => 12, 'amount' => 30000],
+        ['min_days' => 11, 'max_days' => 15, 'amount' => 35000],
+    ])->assertSessionHasErrors('components.0.tiers');
 });
 
-it('drops the tier table when the component changes to another basis', function (): void {
+it('drops the tier table on Master Gaji when the component is unchecked', function (): void {
     $component = mealComponent($this);
+    $master = SalaryMaster::findOrFail($this->employee->fresh()->salary_master_id);
 
-    actingAs($this->admin)->put(route('avana.payroll.komponen.component.update', $component), [
-        'code' => 'UM-TIM', 'name' => 'Uang Makan Tim', 'group' => 'penerimaan',
-        'calc_basis' => PayrollComponent::BASIS_PER_PRESENT_DAY, 'basis_type' => 'fixed',
-    ])->assertSessionHasNoErrors();
+    saveMasterTiers($this, $master, $component, [], included: false)->assertSessionHasNoErrors();
 
-    expect($component->tiers()->count())->toBe(0);
+    expect(
+        SalaryMasterComponent::query()
+            ->where('salary_master_id', $master->id)
+            ->where('payroll_component_id', $component->id)
+            ->exists(),
+    )->toBeFalse();
 });
 
 /** The client's month: 22 on time, 2 late, and 3 present days nobody rostered. */
@@ -292,9 +333,29 @@ it('sends no tier table for a component paid a plain nominal', function (): void
     $row = collect(
         actingAs($this->admin)
             ->get(route('avana.payroll.master-gaji.setting', $this->employee->fresh()->salary_master_id))
+            ->assertOk()
             ->viewData('page')['props']['components'],
     )->firstWhere('id', $basic->id);
 
     expect($row['tiered'])->toBeFalse()
         ->and($row['tier_detail'])->toBeNull();
+});
+
+it('lets two Master Gaji templates price the same tiered component differently', function (): void {
+    $component = mealComponent($this);
+    $otherMaster = SalaryMaster::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MG-LEADER',
+        'category' => 'Leader',
+        'is_active' => true,
+    ]);
+
+    saveMasterTiers($this, $otherMaster, $component, [
+        ['min_days' => 1, 'max_days' => null, 'amount' => 75000],
+    ])->assertSessionHasNoErrors();
+
+    $this->employee->update(['salary_master_id' => $otherMaster->id]);
+    rosteredAttendance($this, array_fill(0, 12, ['present', true]));
+
+    expect(earningLine(onTimeRun($this), 'Uang Makan Tim'))->toBe(900_000.0);
 });

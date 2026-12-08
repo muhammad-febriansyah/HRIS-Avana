@@ -978,12 +978,13 @@ class AttendanceController extends Controller
             ? $this->nearestLocation($locations, (float) $data['latitude'], (float) $data['longitude'])
             : null;
         $bssid = $data['wifi_bssid'] ?? null;
+        $ssid = $data['wifi_ssid'] ?? null;
         $ip = $request->ip();
 
         $result = match ($mode) {
-            AttendancePolicy::LOCATION_MODE_WIFI => $this->wifiOnly($locations, $bssid, $ip),
-            AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI => $this->radiusOrWifi($locations, $radius, $hasGps, $bssid, $ip),
-            AttendancePolicy::LOCATION_MODE_RADIUS_AND_WIFI => $this->radiusAndWifi($radius, $bssid, $ip),
+            AttendancePolicy::LOCATION_MODE_WIFI => $this->wifiOnly($locations, $bssid, $ip, $ssid),
+            AttendancePolicy::LOCATION_MODE_RADIUS_OR_WIFI => $this->radiusOrWifi($locations, $radius, $hasGps, $bssid, $ip, $ssid),
+            AttendancePolicy::LOCATION_MODE_RADIUS_AND_WIFI => $this->radiusAndWifi($radius, $bssid, $ip, $ssid),
             default => $this->radiusOnly($radius),
         };
 
@@ -1080,17 +1081,17 @@ class AttendanceController extends Controller
 
     /**
      * The first allowed location whose active office WiFi matches the punch's
-     * router BSSID or public IP.
+     * router BSSID, public IP, or WiFi name (SSID).
      *
      * @param  Collection<int, WorkLocation>  $locations
      */
-    private function wifiLocation(Collection $locations, ?string $bssid, ?string $ip): ?WorkLocation
+    private function wifiLocation(Collection $locations, ?string $bssid, ?string $ip, ?string $ssid = null): ?WorkLocation
     {
         $match = WorkLocationWifi::query()
             ->active()
             ->whereIn('work_location_id', $locations->pluck('id')->all())
             ->get()
-            ->first(fn (WorkLocationWifi $wifi): bool => $wifi->matches($bssid, $ip));
+            ->first(fn (WorkLocationWifi $wifi): bool => $wifi->matches($bssid, $ip, $ssid));
 
         return $match !== null ? $locations->firstWhere('id', $match->work_location_id) : null;
     }
@@ -1116,9 +1117,9 @@ class AttendanceController extends Controller
      * @param  Collection<int, WorkLocation>  $locations
      * @return array{location: WorkLocation, verified_by: string}|JsonResponse
      */
-    private function wifiOnly(Collection $locations, ?string $bssid, ?string $ip): array|JsonResponse
+    private function wifiOnly(Collection $locations, ?string $bssid, ?string $ip, ?string $ssid = null): array|JsonResponse
     {
-        $byWifi = $this->wifiLocation($locations, $bssid, $ip);
+        $byWifi = $this->wifiLocation($locations, $bssid, $ip, $ssid);
 
         if ($byWifi !== null) {
             return ['location' => $byWifi, 'verified_by' => 'wifi'];
@@ -1132,9 +1133,9 @@ class AttendanceController extends Controller
      * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}|null  $radius
      * @return array{location: WorkLocation, verified_by: string}|JsonResponse
      */
-    private function radiusOrWifi(Collection $locations, ?array $radius, bool $hasGps, ?string $bssid, ?string $ip): array|JsonResponse
+    private function radiusOrWifi(Collection $locations, ?array $radius, bool $hasGps, ?string $bssid, ?string $ip, ?string $ssid = null): array|JsonResponse
     {
-        $byWifi = $this->wifiLocation($locations, $bssid, $ip);
+        $byWifi = $this->wifiLocation($locations, $bssid, $ip, $ssid);
 
         if ($radius !== null && $radius['inside']) {
             $sameOffice = $byWifi !== null && $byWifi->is($radius['location']);
@@ -1165,7 +1166,7 @@ class AttendanceController extends Controller
      * @param  array{location: WorkLocation, distance: float, radius: int, inside: bool}|null  $radius
      * @return array{location: WorkLocation, verified_by: string}|JsonResponse
      */
-    private function radiusAndWifi(?array $radius, ?string $bssid, ?string $ip): array|JsonResponse
+    private function radiusAndWifi(?array $radius, ?string $bssid, ?string $ip, ?string $ssid = null): array|JsonResponse
     {
         $byRadius = $this->radiusOnly($radius);
 
@@ -1173,7 +1174,7 @@ class AttendanceController extends Controller
             return $byRadius;
         }
 
-        if ($this->wifiLocation(collect([$byRadius['location']]), $bssid, $ip) === null) {
+        if ($this->wifiLocation(collect([$byRadius['location']]), $bssid, $ip, $ssid) === null) {
             return response()->json(['message' => self::NOT_ON_OFFICE_WIFI], 422);
         }
 

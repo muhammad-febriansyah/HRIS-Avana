@@ -15,12 +15,6 @@ export interface Option {
 
 export type TierRateMode = 'per_day' | 'per_month';
 
-export interface ComponentTier {
-    min_days: number;
-    max_days: number | null;
-    amount: number;
-}
-
 export interface ComponentValue {
     id: number;
     kategori: string | null;
@@ -57,8 +51,6 @@ export interface Component {
     /** Its name for display; 'Gaji Pokok' when nothing was picked. */
     percentage_of: string | null;
     values: ComponentValue[];
-    /** Rate bands of a Per Hari Tepat Waktu component, lowest first. */
-    tiers: ComponentTier[];
     /** A band's figure per counted day, or as the month's sum. */
     tier_rate_mode: TierRateMode;
     /** Whether a late day counts toward the bands. */

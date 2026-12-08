@@ -14,7 +14,6 @@ import {
     C,
     card,
     rp,
-    RupiahInput,
 } from '@/lib/avana';
 import FormulaTab from './formula-tab';
 import type {
@@ -135,8 +134,6 @@ export default function PayrollKomponen({
     >('all');
     const [selected, setSelected] = useState<number | null>(null);
     const [modal, setModal] = useState(false);
-    // The rate bands of a Per Hari Tepat Waktu component, as typed.
-    const [tiers, setTiers] = useState<TierRow[]>(DEFAULT_TIERS);
     const [tierOptions, setTierOptions] =
         useState<TierOptions>(DEFAULT_TIER_OPTIONS);
 
@@ -192,7 +189,6 @@ export default function PayrollKomponen({
 
     const openCreate = () => {
         form.setData({ ...emptyForm });
-        setTiers(DEFAULT_TIERS);
         setTierOptions(DEFAULT_TIER_OPTIONS);
         form.clearErrors();
         setModal(true);
@@ -215,16 +211,6 @@ export default function PayrollKomponen({
             is_bpjs_base: c.is_bpjs_base,
             show_on_slip: c.show_on_slip,
         });
-        setTiers(
-            c.tiers.length > 0
-                ? c.tiers.map((tier) => ({
-                      min_days: String(tier.min_days),
-                      max_days:
-                          tier.max_days !== null ? String(tier.max_days) : '',
-                      amount: String(tier.amount),
-                  }))
-                : DEFAULT_TIERS,
-        );
         setTierOptions({
             tier_rate_mode: c.tier_rate_mode,
             tier_counts_late: c.tier_counts_late,
@@ -267,7 +253,6 @@ export default function PayrollKomponen({
             is_taxable: form.data.is_taxable,
             is_bpjs_base: form.data.is_bpjs_base,
             show_on_slip: form.data.show_on_slip,
-            tiers: tipe === 'per_hari_tepat_waktu' ? tiers : [],
             ...tierOptions,
         };
         const opts = {
@@ -275,9 +260,7 @@ export default function PayrollKomponen({
             onSuccess: () => setModal(false),
             onError: (errors: Record<string, string>) =>
                 toast.error(
-                    Object.entries(errors).find(([key]) =>
-                        key.startsWith('tiers'),
-                    )?.[1] ?? 'Periksa kembali isian',
+                    Object.values(errors)[0] ?? 'Periksa kembali isian',
                 ),
         };
 
@@ -1130,9 +1113,7 @@ export default function PayrollKomponen({
                         )}
 
                         {form.data.tipe === 'per_hari_tepat_waktu' && (
-                            <TierEditor
-                                tiers={tiers}
-                                onChange={setTiers}
+                            <TierRulesEditor
                                 options={tierOptions}
                                 onOptionsChange={setTierOptions}
                             />
@@ -1773,13 +1754,6 @@ function TaxBpjsPanel({ taxBpjs }: { taxBpjs: TaxBpjsRow[] }) {
     );
 }
 
-/** A rate band as typed: from-days, to-days (blank = and up), rupiah per day. */
-type TierRow = {
-    min_days: string;
-    max_days: string;
-    amount: string;
-};
-
 /** How a tiered component counts its days and pays its bands. */
 type TierOptions = {
     tier_rate_mode: TierRateMode;
@@ -1793,42 +1767,21 @@ const DEFAULT_TIER_OPTIONS: TierOptions = {
     tier_requires_shift: true,
 };
 
-/** The meal-allowance shape most companies start from; every figure is editable. */
-const DEFAULT_TIERS: TierRow[] = [
-    { min_days: '1', max_days: '10', amount: '' },
-    { min_days: '11', max_days: '15', amount: '' },
-    { min_days: '16', max_days: '20', amount: '' },
-    { min_days: '21', max_days: '23', amount: '' },
-    { min_days: '24', max_days: '', amount: '' },
-];
-
 /**
- * The rate table of a Per Hari Tepat Waktu component: each band pays its
- * rupiah for every on-time day of an employee whose count falls in it.
+ * Counting rules of a Per Hari Tepat Waktu component. The band rupiah values
+ * themselves are filled per Master Gaji, just like any other nominal.
  */
-function TierEditor({
-    tiers,
-    onChange,
+function TierRulesEditor({
     options,
     onOptionsChange,
 }: {
-    tiers: TierRow[];
-    onChange: (tiers: TierRow[]) => void;
     options: TierOptions;
     onOptionsChange: (options: TierOptions) => void;
 }) {
-    const perMonth = options.tier_rate_mode === 'per_month';
     const setOption = <K extends keyof TierOptions>(
         key: K,
         value: TierOptions[K],
     ) => onOptionsChange({ ...options, [key]: value });
-
-    const update = (index: number, key: keyof TierRow, value: string) =>
-        onChange(
-            tiers.map((tier, i) =>
-                i === index ? { ...tier, [key]: value } : tier,
-            ),
-        );
 
     return (
         <div style={{ marginBottom: 14 }}>
@@ -1837,7 +1790,7 @@ function TierEditor({
                 style={{
                     display: 'grid',
                     gap: 6,
-                    marginBottom: 12,
+                    marginBottom: 8,
                     fontSize: 13,
                     color: C.text,
                 }}
@@ -1885,114 +1838,6 @@ function TierEditor({
                     </select>
                 </label>
             </div>
-            <label style={label}>Tabel jenjang</label>
-            <div
-                style={{
-                    fontSize: 12,
-                    color: C.muted,
-                    marginBottom: 8,
-                    lineHeight: 1.5,
-                }}
-            >
-                {perMonth
-                    ? 'Karyawan dapat nominal jenjang yang jumlah harinya ia capai, sekali sebulan.'
-                    : 'Tarif jenjang dikalikan jumlah hari yang dihitung.'}{' '}
-                Kosongkan &ldquo;sampai&rdquo; untuk jenjang terakhir.
-            </div>
-            <div
-                style={{
-                    display: 'grid',
-                    gridTemplateColumns: '1fr 1fr 1.4fr auto',
-                    gap: 8,
-                    fontSize: 11.5,
-                    fontWeight: 600,
-                    color: C.muted,
-                    marginBottom: 4,
-                }}
-            >
-                <span>Dari (hari)</span>
-                <span>Sampai (hari)</span>
-                <span>{perMonth ? 'Rp sebulan' : 'Rp per hari'}</span>
-                <span />
-            </div>
-            {tiers.map((tier, index) => (
-                <div
-                    key={index}
-                    style={{
-                        display: 'grid',
-                        gridTemplateColumns: '1fr 1fr 1.4fr auto',
-                        gap: 8,
-                        marginBottom: 6,
-                    }}
-                >
-                    <input
-                        style={input}
-                        type="number"
-                        min={1}
-                        max={31}
-                        aria-label={`Jenjang ${index + 1} dari`}
-                        value={tier.min_days}
-                        onChange={(e) =>
-                            update(index, 'min_days', e.target.value)
-                        }
-                    />
-                    <input
-                        style={input}
-                        type="number"
-                        min={1}
-                        max={31}
-                        placeholder="seterusnya"
-                        aria-label={`Jenjang ${index + 1} sampai`}
-                        value={tier.max_days}
-                        onChange={(e) =>
-                            update(index, 'max_days', e.target.value)
-                        }
-                    />
-                    <RupiahInput
-                        style={input}
-                        placeholder="30000"
-                        ariaLabel={`Jenjang ${index + 1} rupiah per hari`}
-                        value={tier.amount}
-                        onChange={(raw) => update(index, 'amount', raw)}
-                    />
-                    <button
-                        type="button"
-                        aria-label={`Hapus jenjang ${index + 1}`}
-                        onClick={() =>
-                            onChange(tiers.filter((_, i) => i !== index))
-                        }
-                        style={{
-                            border: `1px solid ${C.border}`,
-                            background: '#fff',
-                            borderRadius: 8,
-                            width: 38,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        <AIcon name="x" size={14} color={C.red} />
-                    </button>
-                </div>
-            ))}
-            <button
-                type="button"
-                onClick={() =>
-                    onChange([
-                        ...tiers,
-                        { min_days: '', max_days: '', amount: '' },
-                    ])
-                }
-                style={{
-                    border: 'none',
-                    background: 'none',
-                    color: C.primary,
-                    fontSize: 12.5,
-                    fontWeight: 600,
-                    cursor: 'pointer',
-                    padding: '4px 0',
-                }}
-            >
-                + Tambah jenjang
-            </button>
         </div>
     );
 }

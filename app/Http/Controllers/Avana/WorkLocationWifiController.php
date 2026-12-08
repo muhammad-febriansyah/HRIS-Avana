@@ -59,8 +59,8 @@ class WorkLocationWifiController extends Controller
     }
 
     /**
-     * Validate a network. The SSID alone proves nothing (anyone can name a
-     * hotspot the same), so a BSSID or a public IP is required.
+     * Validate a network. Nama WiFi (SSID) is always required and can match on
+     * its own; BSSID and public IP are optional extra matchers.
      *
      * @return array{ssid: string, bssid: string|null, public_ip: string|null, status: string}
      */
@@ -68,21 +68,19 @@ class WorkLocationWifiController extends Controller
     {
         $data = $request->validate([
             'ssid' => ['required', 'string', 'max:64'],
-            'bssid' => ['nullable', 'required_without:public_ip', 'regex:/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/'],
-            'public_ip' => ['nullable', 'required_without:bssid', 'ip'],
+            'bssid' => ['nullable', 'regex:/^([0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$/'],
+            'public_ip' => ['nullable', 'ip'],
             'status' => ['required', Rule::in(['active', 'inactive'])],
         ], [
             'ssid.required' => 'Nama WiFi wajib diisi.',
-            'bssid.required_without' => 'Isi BSSID atau IP publik, minimal salah satu.',
             'bssid.regex' => 'Format BSSID tidak valid. Contoh: a4:2b:b0:12:34:56.',
-            'public_ip.required_without' => 'Isi IP publik atau BSSID, minimal salah satu.',
             'public_ip.ip' => 'Format IP publik tidak valid.',
         ]);
 
         return [
             'ssid' => trim($data['ssid']),
             'bssid' => WorkLocationWifi::normaliseBssid($data['bssid'] ?? null),
-            'public_ip' => $data['public_ip'] ?? null,
+            'public_ip' => filled($data['public_ip'] ?? null) ? $data['public_ip'] : null,
             'status' => $data['status'],
         ];
     }
