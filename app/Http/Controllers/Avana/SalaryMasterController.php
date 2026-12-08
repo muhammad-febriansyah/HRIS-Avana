@@ -7,11 +7,12 @@ use App\Models\BpjsProgram;
 use App\Models\DayCalcMethod;
 use App\Models\Employee;
 use App\Models\PayrollComponent;
-use App\Models\PayrollComponentTier;
 use App\Models\SalaryChangeSet;
 use App\Models\SalaryGrade;
 use App\Models\SalaryMaster;
 use App\Models\SalaryMasterBpjsProgram;
+use App\Models\SalaryMasterComponent;
+use App\Models\SalaryMasterComponentTier;
 use App\Models\User;
 use App\Services\EmployeeSalaryWriter;
 use App\Support\BasicWageComponent;
@@ -23,6 +24,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -79,7 +81,7 @@ class SalaryMasterController extends Controller
 
         $tenantId = (int) $request->user()->tenant_id;
 
-        $master->load('components');
+        $master->load('components.tiers');
 
         $flags = $master->components->keyBy('payroll_component_id');
         $bpjsFlags = SalaryMasterBpjsProgram::query()
@@ -95,26 +97,25 @@ class SalaryMasterController extends Controller
         $components = PayrollComponent::forTenant($tenantId)
             ->where(fn ($query) => $query->whereNull('status')->orWhere('status', 'active'))
             ->orderBy('name')
-            ->with('tiers')
             ->get(['id', 'name', 'component_group', 'is_bpjs_base', 'calc_basis', 'tier_counts_late', 'tier_requires_shift', 'tier_rate_mode'])
             ->map(fn (PayrollComponent $c): array => [
                 'id' => $c->id,
                 'name' => $c->name,
-                // Its rupiah comes from the component's own tier table, so the
-                // template only says who gets it.
+                // Its rupiah is this template's own tier table, so ticking the
+                // box only says who gets it — the figures are edited below the row.
                 'tiered' => $c->calc_basis === PayrollComponent::BASIS_PER_ON_TIME_DAY,
-                // The table itself, read-only, so HR sees what ticking it pays
-                // without leaving for Master Komponen.
+                // The table itself, editable here; empty until HR prices the bands.
                 'tier_detail' => $c->calc_basis === PayrollComponent::BASIS_PER_ON_TIME_DAY ? [
-                    'tiers' => $c->tiers
-                        ->map(fn (PayrollComponentTier $tier): array => [
+                    'tiers' => ($flags[$c->id]->tiers ?? collect())
+                        ->map(fn (SalaryMasterComponentTier $tier): array => [
                             'min_days' => $tier->min_days,
                             'max_days' => $tier->max_days,
                             'amount' => (float) $tier->amount,
                         ])
                         ->values()
                         ->all(),
-                    // The defaults the payroll run applies to an unset flag.
+                    // The counting rules stay on the component — only the
+                    // rupiah moved onto the template.
                     'mode' => $c->tier_rate_mode ?? PayrollComponent::TIER_RATE_PER_DAY,
                     'counts_late' => (bool) $c->tier_counts_late,
                     'requires_shift' => (bool) ($c->tier_requires_shift ?? true),
@@ -266,9 +267,51 @@ class SalaryMasterController extends Controller
             'components.*.is_prorate' => ['required', 'boolean'],
             'components.*.is_kompensasi' => ['required', 'boolean'],
             'components.*.amount' => ['required', 'numeric', 'min:0'],
+            'components.*.tiers' => ['nullable', 'array', 'max:20'],
+            'components.*.tiers.*.min_days' => ['required', 'integer', 'min:1', 'max:31'],
+            'components.*.tiers.*.max_days' => ['nullable', 'integer', 'min:1', 'max:31', 'gte:components.*.tiers.*.min_days'],
+            'components.*.tiers.*.amount' => ['required', 'numeric', 'min:0'],
+        ], [
+            'components.*.tiers.*.max_days.gte' => 'Hari "sampai" tidak boleh lebih kecil dari "dari".',
         ]);
 
+        foreach ($data['components'] as $index => $component) {
+            $this->validatedTierTable($component['tiers'] ?? [], "components.{$index}.tiers");
+        }
+
         return $data['components'];
+    }
+
+    /**
+     * The posted band table of one tiered checklist row, sorted, with
+     * overlapping bands refused before anything is saved — a day count must
+     * land in exactly one band.
+     *
+     * @param  list<array<string, mixed>>  $tiers
+     * @return list<array{min_days: int, max_days: int|null, amount: float}>
+     */
+    private function validatedTierTable(array $tiers, string $errorKey): array
+    {
+        $table = collect($tiers)
+            ->map(fn (array $tier): array => [
+                'min_days' => (int) $tier['min_days'],
+                'max_days' => isset($tier['max_days']) && $tier['max_days'] !== '' ? (int) $tier['max_days'] : null,
+                'amount' => (float) $tier['amount'],
+            ])
+            ->sortBy('min_days')
+            ->values();
+
+        foreach ($table as $index => $tier) {
+            $next = $table->get($index + 1);
+
+            if ($next !== null && ($tier['max_days'] === null || $tier['max_days'] >= $next['min_days'])) {
+                throw ValidationException::withMessages([
+                    $errorKey => sprintf('Jenjang %d hari ke atas bertumpuk dengan jenjang %d hari — satu jumlah hari hanya boleh masuk satu jenjang.', $tier['min_days'], $next['min_days']),
+                ]);
+            }
+        }
+
+        return $table->all();
     }
 
     /**
@@ -303,6 +346,13 @@ class SalaryMasterController extends Controller
      */
     private function syncComponents(SalaryMaster $master, array $components): void
     {
+        // Which checklist rows carry their own rate table: only the Per Hari
+        // Tepat Waktu components — every other row's money is its amount.
+        $tieredComponentIds = PayrollComponent::forTenant((int) $master->tenant_id)
+            ->where('calc_basis', PayrollComponent::BASIS_PER_ON_TIME_DAY)
+            ->pluck('id')
+            ->flip();
+
         foreach ($components as $component) {
             $row = $master->components()->firstOrNew([
                 'payroll_component_id' => $component['payroll_component_id'],
@@ -328,6 +378,31 @@ class SalaryMasterController extends Controller
             }
 
             $row->save();
+
+            if ($tieredComponentIds->has($component['payroll_component_id'])) {
+                // The band table only lives on a row that is actually paid;
+                // dropping the membership must not leave old rates behind.
+                $this->syncTierTable(
+                    $row,
+                    $row->included ? $this->validatedTierTable($component['tiers'] ?? [], 'components') : [],
+                    (int) $master->tenant_id,
+                );
+            }
+        }
+    }
+
+    /**
+     * Replace a template row's rate table with the posted one. Tiers of a
+     * deleted row go with it through the foreign key's cascade.
+     *
+     * @param  list<array{min_days: int, max_days: int|null, amount: float}>  $tiers
+     */
+    private function syncTierTable(SalaryMasterComponent $row, array $tiers, int $tenantId): void
+    {
+        $row->tiers()->delete();
+
+        foreach ($tiers as $tier) {
+            $row->tiers()->create([...$tier, 'tenant_id' => $tenantId]);
         }
     }
 
@@ -416,6 +491,10 @@ class SalaryMasterController extends Controller
         }
 
         $row->save();
+
+        if ($data['flag'] === 'included' && ! $data['checked']) {
+            $row->tiers()->delete();
+        }
 
         // Drop the row once no flag is set so it does not linger empty.
         $stillReferenced = collect(self::COMPONENT_FLAGS)->contains(fn (string $f): bool => (bool) $row->{$f});

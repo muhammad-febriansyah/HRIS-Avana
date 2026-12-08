@@ -7,11 +7,12 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
- * One band of a "Per Hari Tepat Waktu" component: an employee who reached
- * between `min_days` and `max_days` on-time days (no upper end when null) is
- * paid `amount` for each of them.
+ * One band of the rate table a Master Gaji sets for a "Per Hari Tepat Waktu"
+ * component: an employee who reached between `min_days` and `max_days` on-time
+ * days (no upper end when null) is paid `amount` for each of them. The
+ * component itself only keeps the counting rules; the rupiah lives here.
  */
-final class PayrollComponentTier extends Model
+final class SalaryMasterComponentTier extends Model
 {
     protected $guarded = [];
 
@@ -35,8 +36,8 @@ final class PayrollComponentTier extends Model
         return $days >= $this->min_days && ($this->max_days === null || $days <= $this->max_days);
     }
 
-    public function component(): BelongsTo
+    public function masterComponent(): BelongsTo
     {
-        return $this->belongsTo(PayrollComponent::class, 'payroll_component_id');
+        return $this->belongsTo(SalaryMasterComponent::class, 'salary_master_component_id');
     }
 }

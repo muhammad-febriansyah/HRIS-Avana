@@ -214,29 +214,39 @@ class CompanySetupController extends Controller
      * to HR instead of asking them to find it. Already registered BSSIDs are
      * left out.
      *
-     * @return array<int, list<array{bssid: string, ssid: string|null, employees: int, seen: int}>>
+     * @return array<int, list<array{bssid: string|null, ssid: string|null, employees: int, seen: int}>>
      */
     private function officeBssidSuggestions(int $tenantId): array
     {
         $since = now()->subDays(self::IP_SUGGESTION_DAYS);
 
-        $registered = WorkLocationWifi::forTenant($tenantId)
-            ->whereNotNull('bssid')
-            ->get(['work_location_id', 'bssid'])
-            ->groupBy('work_location_id')
-            ->map(fn ($wifis) => $wifis->pluck('bssid')->all());
+        $registeredRows = WorkLocationWifi::forTenant($tenantId)
+            ->get(['work_location_id', 'bssid', 'ssid'])
+            ->groupBy('work_location_id');
+
+        $registeredBssids = $registeredRows
+            ->map(fn ($wifis) => $wifis->pluck('bssid')->filter()->all());
+
+        $registeredSsids = $registeredRows
+            ->map(fn ($wifis) => $wifis->pluck('ssid')
+                ->map(fn (?string $ssid): ?string => WorkLocationWifi::normaliseSsid($ssid))
+                ->filter()
+                ->all());
 
         $punched = Attendance::query()
             ->where('tenant_id', $tenantId)
             ->whereNotNull('work_location_id')
-            ->whereNotNull('clock_in_wifi_bssid')
+            ->where(fn ($query) => $query
+                ->whereNotNull('clock_in_wifi_bssid')
+                ->orWhereNotNull('clock_in_wifi_ssid'))
             ->where('clock_in_at', '>=', $since)
             ->get(['work_location_id', 'employee_id', 'clock_in_wifi_bssid', 'clock_in_wifi_ssid'])
             ->map(fn (Attendance $row): array => [
                 'location' => (int) $row->work_location_id,
                 'employee' => (int) $row->employee_id,
                 'bssid' => WorkLocationWifi::normaliseBssid($row->clock_in_wifi_bssid),
-                'ssid' => $row->clock_in_wifi_ssid,
+                'ssid' => $row->clock_in_wifi_ssid !== null ? trim($row->clock_in_wifi_ssid, " \t\n\r\0\x0B\"") : null,
+                'normalised_ssid' => WorkLocationWifi::normaliseSsid($row->clock_in_wifi_ssid),
             ]);
 
         $refused = FaceScanLog::forTenant($tenantId)
@@ -247,17 +257,19 @@ class CompanySetupController extends Controller
                 'location' => (int) ($log->metrics['work_location_id'] ?? 0),
                 'employee' => (int) $log->employee_id,
                 'bssid' => WorkLocationWifi::normaliseBssid($log->metrics['wifi_bssid'] ?? null),
-                'ssid' => $log->metrics['wifi_ssid'] ?? null,
+                'ssid' => isset($log->metrics['wifi_ssid']) ? trim((string) $log->metrics['wifi_ssid'], " \t\n\r\0\x0B\"") : null,
+                'normalised_ssid' => WorkLocationWifi::normaliseSsid($log->metrics['wifi_ssid'] ?? null),
             ]);
 
         return $punched->concat($refused)
-            ->filter(fn (array $row): bool => $row['location'] > 0 && $row['bssid'] !== null)
-            ->reject(fn (array $row): bool => in_array($row['bssid'], $registered->get($row['location'], []), true))
+            ->filter(fn (array $row): bool => $row['location'] > 0 && ($row['bssid'] !== null || $row['normalised_ssid'] !== null))
+            ->reject(fn (array $row): bool => ($row['bssid'] !== null && in_array($row['bssid'], $registeredBssids->get($row['location'], []), true))
+                || ($row['normalised_ssid'] !== null && in_array($row['normalised_ssid'], $registeredSsids->get($row['location'], []), true)))
             ->groupBy('location')
-            ->map(fn ($rows) => $rows->groupBy('bssid')
-                ->map(fn ($seen, string $bssid): array => [
-                    'bssid' => $bssid,
-                    'ssid' => $seen->pluck('ssid')->filter()->last(),
+            ->map(fn ($rows) => $rows->groupBy(fn (array $row): string => $row['bssid'] ?? 'ssid:'.$row['normalised_ssid'])
+                ->map(fn ($seen): array => [
+                    'bssid' => $seen->pluck('bssid')->filter()->last(),
+                    'ssid' => $seen->pluck('ssid')->filter(fn (?string $s): bool => WorkLocationWifi::normaliseSsid($s) !== null)->last(),
                     'employees' => $seen->pluck('employee')->unique()->count(),
                     'seen' => $seen->count(),
                 ])

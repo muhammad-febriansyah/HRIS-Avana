@@ -6,6 +6,7 @@ use App\Casts\EncryptedDecimal;
 use App\Concerns\HasEncryptedFigures;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 final class SalaryMasterComponent extends Model
 {
@@ -27,6 +28,12 @@ final class SalaryMasterComponent extends Model
     public function salaryMaster(): BelongsTo
     {
         return $this->belongsTo(SalaryMaster::class);
+    }
+
+    /** The rate bands this template sets for a Per Hari Tepat Waktu component. */
+    public function tiers(): HasMany
+    {
+        return $this->hasMany(SalaryMasterComponentTier::class, 'salary_master_component_id')->orderBy('min_days');
     }
 
     public function component(): BelongsTo

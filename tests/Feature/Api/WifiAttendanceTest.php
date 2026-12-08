@@ -116,6 +116,29 @@ it('matches the router BSSID however the app formats it', function (): void {
     expect(($this->todayAttendance)()->clock_in_wifi_bssid)->toBe(OFFICE_BSSID);
 });
 
+it('matches the WiFi name (SSID) case-insensitively even when IP changes or is omitted', function (): void {
+    setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_WIFI);
+    registerOfficeWifi($this->office, [
+        'ssid' => 'kabdeo',
+        'bssid' => null,
+        'public_ip' => '182.8.33.140',
+    ]);
+
+    ($this->clockIn)([
+        'latitude' => FAR_LAT,
+        'longitude' => FAR_LNG,
+        'wifi_ssid' => '"KABDEO"',
+    ], '101.255.109.178')->assertOk();
+
+    expect(($this->todayAttendance)()->location_verified_by)->toBe('wifi');
+});
+
+it('never matches an unknown SSID placeholder', function (): void {
+    expect(WorkLocationWifi::normaliseSsid('<unknown ssid>'))->toBeNull()
+        ->and(WorkLocationWifi::normaliseSsid('  '))->toBeNull()
+        ->and(WorkLocationWifi::normaliseSsid('"Kabdeo"'))->toBe('kabdeo');
+});
+
 it('refuses a WiFi-mode punch off the office network, even inside the radius', function (): void {
     setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_WIFI);
     registerOfficeWifi($this->office);
@@ -374,4 +397,24 @@ it('stops suggesting a router once it is registered', function (): void {
         ->assertOk()
         ->assertInertia(fn (AssertableInertia $page) => $page
             ->missing("network.bssid_suggestions.{$this->office->id}"));
+});
+
+it('suggests detected WiFi names even when the phone did not report a BSSID', function (): void {
+    setLocationMode($this->employee->tenant_id, AttendancePolicy::LOCATION_MODE_WIFI);
+
+    ($this->clockIn)([
+        'latitude' => OFFICE_LAT,
+        'longitude' => OFFICE_LNG,
+        'wifi_ssid' => 'IndiHome-Kantor',
+    ], '182.3.37.75')->assertStatus(422);
+
+    $admin = User::where('email', 'rina.a@nusantara.co.id')->firstOrFail();
+    $this->withoutVite();
+    $this->actingAs($admin)
+        ->get('/avana/perusahaan')
+        ->assertOk()
+        ->assertInertia(fn (AssertableInertia $page) => $page
+            ->where("network.bssid_suggestions.{$this->office->id}.0.ssid", 'IndiHome-Kantor')
+            ->where("network.bssid_suggestions.{$this->office->id}.0.bssid", null)
+            ->where("network.bssid_suggestions.{$this->office->id}.0.employees", 1));
 });

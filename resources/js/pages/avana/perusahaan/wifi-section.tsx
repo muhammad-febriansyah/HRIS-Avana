@@ -75,6 +75,7 @@ export function WifiSection({
 }: WifiSectionProps) {
     const [editingId, setEditingId] = useState<number | 'new' | null>(null);
     const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
+    const [addingKey, setAddingKey] = useState<string | null>(null);
     const form = useForm<WifiForm>(EMPTY_FORM);
 
     if (workLocationId === null) {
@@ -158,6 +159,33 @@ export function WifiSection({
         );
     };
 
+    const quickAddSuggestion = (
+        key: string,
+        ssid: string | null,
+        bssid: string | null,
+    ) => {
+        if (!ssid) {
+            openNew({ bssid: bssid ?? '' });
+            return;
+        }
+
+        setAddingKey(key);
+        router.post(
+            WorkLocationWifiController.store.url(workLocationId),
+            {
+                ssid,
+                bssid: bssid ?? '',
+                public_ip: '',
+                status: 'active',
+            },
+            {
+                preserveScroll: true,
+                preserveState: true,
+                onFinish: () => setAddingKey(null),
+            },
+        );
+    };
+
     // The surrounding modal is a <form>: Enter here must save the WiFi row,
     // not submit the whole work location.
     const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -171,8 +199,8 @@ export function WifiSection({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
             <div style={{ fontSize: 12, color: C.faint, lineHeight: 1.5 }}>
                 Dipakai bila Kebijakan Absensi memakai verifikasi WiFi. Absen
-                cocok bila berasal dari BSSID router (app Android, paling andal)
-                atau IP publik kantor. Nama WiFi hanya label.
+                cocok bila nama WiFi (SSID), BSSID router, atau IP publik kantor
+                sesuai. IP publik dan BSSID bersifat opsional.
             </div>
 
             {bssidSuggestions.length > 0 && (
@@ -200,47 +228,68 @@ export function WifiSection({
                             gap: 6,
                         }}
                     >
-                        {bssidSuggestions.map((suggestion) => (
-                            <div
-                                key={suggestion.bssid}
-                                style={{
-                                    display: 'flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'space-between',
-                                    gap: 10,
-                                    fontSize: 12.5,
-                                }}
-                            >
-                                <span>
-                                    <b>{suggestion.ssid ?? 'Tanpa nama'}</b>{' '}
-                                    <span
-                                        style={{
-                                            fontFamily: 'monospace',
-                                            color: C.muted,
-                                        }}
-                                    >
-                                        {suggestion.bssid}
-                                    </span>
-                                    <span style={{ color: C.muted }}>
-                                        {' '}
-                                        · {suggestion.employees} karyawan
-                                    </span>
-                                </span>
-                                <button
-                                    type="button"
-                                    style={primaryButton}
-                                    onClick={() =>
-                                        openNew({
-                                            ssid: suggestion.ssid ?? '',
-                                            bssid: suggestion.bssid,
-                                        })
-                                    }
+                        {bssidSuggestions.map((suggestion) => {
+                            const key =
+                                suggestion.bssid ??
+                                `ssid:${suggestion.ssid ?? ''}`;
+                            const busy = addingKey === key;
+
+                            return (
+                                <div
+                                    key={key}
+                                    style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: 10,
+                                        fontSize: 12.5,
+                                    }}
                                 >
-                                    <AIcon name="plus" size={14} color="#fff" />
-                                    Tambahkan
-                                </button>
-                            </div>
-                        ))}
+                                    <span>
+                                        <b>{suggestion.ssid ?? 'Tanpa nama'}</b>
+                                        {suggestion.bssid && (
+                                            <>
+                                                {' '}
+                                                <span
+                                                    style={{
+                                                        fontFamily: 'monospace',
+                                                        color: C.muted,
+                                                    }}
+                                                >
+                                                    {suggestion.bssid}
+                                                </span>
+                                            </>
+                                        )}
+                                        <span style={{ color: C.muted }}>
+                                            {' '}
+                                            · {suggestion.employees} karyawan
+                                        </span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        disabled={busy}
+                                        style={{
+                                            ...primaryButton,
+                                            opacity: busy ? 0.7 : 1,
+                                        }}
+                                        onClick={() =>
+                                            quickAddSuggestion(
+                                                key,
+                                                suggestion.ssid,
+                                                suggestion.bssid,
+                                            )
+                                        }
+                                    >
+                                        <AIcon
+                                            name="plus"
+                                            size={14}
+                                            color="#fff"
+                                        />
+                                        {busy ? 'Menyimpan…' : 'Tambahkan'}
+                                    </button>
+                                </div>
+                            );
+                        })}
                     </div>
                     <div
                         style={{ fontSize: 11.5, color: C.faint, marginTop: 8 }}
@@ -396,7 +445,10 @@ export function WifiSection({
                                 style={{
                                     color: C.muted,
                                     marginTop: 3,
-                                    fontFamily: 'monospace',
+                                    fontFamily:
+                                        wifi.public_ip || wifi.bssid
+                                            ? 'monospace'
+                                            : undefined,
                                 }}
                             >
                                 {[
@@ -404,7 +456,8 @@ export function WifiSection({
                                     wifi.bssid && `BSSID ${wifi.bssid}`,
                                 ]
                                     .filter(Boolean)
-                                    .join(' · ')}
+                                    .join(' · ') ||
+                                    'Cocok berdasarkan nama WiFi (SSID)'}
                             </div>
                         </div>
                         {confirmDeleteId === wifi.id ? (
@@ -481,7 +534,9 @@ export function WifiSection({
                         <FieldError message={form.errors.ssid} />
                     </div>
                     <div>
-                        <label style={fieldLabelStyle}>IP publik kantor</label>
+                        <label style={fieldLabelStyle}>
+                            IP publik kantor (opsional)
+                        </label>
                         <input
                             value={form.data.public_ip}
                             placeholder="Contoh: 103.47.10.20"

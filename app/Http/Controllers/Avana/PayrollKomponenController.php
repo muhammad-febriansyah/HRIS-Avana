@@ -8,7 +8,6 @@ use App\Models\Branch;
 use App\Models\Employee;
 use App\Models\JobLevel;
 use App\Models\PayrollComponent;
-use App\Models\PayrollComponentTier;
 use App\Models\PayrollComponentValue;
 use App\Models\PayrollFormula;
 use App\Models\PayrollFormulaItem;
@@ -17,7 +16,6 @@ use App\Models\User;
 use App\Support\BasicWageComponent;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -70,7 +68,7 @@ class PayrollKomponenController extends Controller
             ->groupBy('payroll_component_id');
 
         $components = PayrollComponent::forTenant($tenantId)
-            ->with(['formula:id,name', 'percentageOf:id,name,code', 'tiers'])
+            ->with(['formula:id,name', 'percentageOf:id,name,code'])
             ->orderBy('component_group')
             ->orderBy('name')
             ->get()
@@ -103,11 +101,6 @@ class PayrollKomponenController extends Controller
                 'tier_rate_mode' => $c->tier_rate_mode ?? PayrollComponent::TIER_RATE_PER_DAY,
                 'tier_counts_late' => (bool) $c->tier_counts_late,
                 'tier_requires_shift' => $c->tier_requires_shift ?? true,
-                'tiers' => $c->tiers->map(fn (PayrollComponentTier $tier): array => [
-                    'min_days' => $tier->min_days,
-                    'max_days' => $tier->max_days,
-                    'amount' => (float) $tier->amount,
-                ])->values()->all(),
                 'values' => ($values->get($c->id) ?? collect())->map(fn (PayrollComponentValue $v): array => [
                     'id' => $v->id,
                     'kategori' => $v->kategori,
@@ -206,7 +199,6 @@ class PayrollKomponenController extends Controller
         $tenantId = (int) $request->user()->tenant_id;
 
         $data = $this->validateComponent($request);
-        $tiers = $this->validatedTiers($data);
 
         $component = PayrollComponent::create([
             'tenant_id' => $tenantId,
@@ -225,8 +217,6 @@ class PayrollKomponenController extends Controller
             ...$this->tierOptionAttributes($request, $data),
         ]);
 
-        $this->syncTiers($component, $tiers);
-
         return back()->with('success', 'Komponen disimpan');
     }
 
@@ -236,7 +226,6 @@ class PayrollKomponenController extends Controller
         $this->ensureOwnership($request, $component->tenant_id);
 
         $data = $this->validateComponent($request);
-        $tiers = $this->validatedTiers($data);
 
         $component->update([
             'code' => $data['code'] ?? null,
@@ -255,8 +244,6 @@ class PayrollKomponenController extends Controller
             ...$this->basisAttributes($data),
             ...$this->tierOptionAttributes($request, $data),
         ]);
-
-        $this->syncTiers($component, $tiers);
 
         return back()->with('success', 'Komponen diperbarui');
     }
@@ -452,10 +439,7 @@ class PayrollKomponenController extends Controller
                     [Rule::notIn([PayrollComponent::BASIS_PER_ON_TIME_DAY])],
                 ),
             ],
-            'tiers' => ['nullable', 'array', 'max:20', 'required_if:calc_basis,'.PayrollComponent::BASIS_PER_ON_TIME_DAY],
-            'tiers.*.min_days' => ['required', 'integer', 'min:1', 'max:31'],
-            'tiers.*.max_days' => ['nullable', 'integer', 'min:1', 'max:31', 'gte:tiers.*.min_days'],
-            'tiers.*.amount' => ['required', 'numeric', 'min:0'],
+            'tiers' => ['prohibited'],
             'tier_rate_mode' => ['nullable', Rule::in(PayrollComponent::TIER_RATE_MODES)],
             'tier_counts_late' => ['nullable', 'boolean'],
             'tier_requires_shift' => ['nullable', 'boolean'],
@@ -484,8 +468,7 @@ class PayrollKomponenController extends Controller
             'calc_basis.not_in' => $request->input('group') === 'potongan'
                 ? 'Per Hari Tepat Waktu hanya untuk komponen pendapatan.'
                 : 'Per Hari Alpa hanya untuk komponen potongan.',
-            'tiers.required_if' => 'Isi tabel jenjang: berapa per hari untuk tiap rentang hari tepat waktu.',
-            'tiers.*.max_days.gte' => 'Hari "sampai" tidak boleh lebih kecil dari "dari".',
+            'tiers.prohibited' => 'Tarif jenjang diisi per Master Gaji, bukan di Master Komponen.',
         ]);
     }
 
@@ -523,46 +506,11 @@ class PayrollKomponenController extends Controller
     }
 
     /**
-     * A Per Hari Tepat Waktu component's posted rate table, sorted, with
-     * overlapping bands refused before anything is saved — a day count must
-     * land in exactly one band. Null for any other basis, which keeps no
-     * table.
-     *
-     * @param  array<string, mixed>  $data
-     * @return list<array{min_days: int, max_days: int|null, amount: float}>|null
-     */
-    private function validatedTiers(array $data): ?array
-    {
-        if (($data['calc_basis'] ?? null) !== PayrollComponent::BASIS_PER_ON_TIME_DAY) {
-            return null;
-        }
-
-        $tiers = collect($data['tiers'] ?? [])
-            ->map(fn (array $tier): array => [
-                'min_days' => (int) $tier['min_days'],
-                'max_days' => isset($tier['max_days']) && $tier['max_days'] !== '' ? (int) $tier['max_days'] : null,
-                'amount' => (float) $tier['amount'],
-            ])
-            ->sortBy('min_days')
-            ->values();
-
-        foreach ($tiers as $index => $tier) {
-            $next = $tiers->get($index + 1);
-
-            if ($next !== null && ($tier['max_days'] === null || $tier['max_days'] >= $next['min_days'])) {
-                throw ValidationException::withMessages([
-                    'tiers' => sprintf('Jenjang %d hari ke atas bertumpuk dengan jenjang %d hari — satu jumlah hari hanya boleh masuk satu jenjang.', $tier['min_days'], $next['min_days']),
-                ]);
-            }
-        }
-
-        return $tiers->all();
-    }
-
-    /**
      * How a Per Hari Tepat Waktu component counts its days and pays its
-     * bands. Any other basis goes back to the defaults, so a component that
-     * later turns tiered again starts from the usual rules.
+     * bands. The band figures themselves live on each Master Gaji (like any
+     * other nominal); only the counting rules stay on the component. Any
+     * other basis goes back to the defaults, so a component that later turns
+     * tiered again starts from the usual rules.
      *
      * @param  array<string, mixed>  $data
      * @return array{tier_rate_mode: string, tier_counts_late: bool, tier_requires_shift: bool}
@@ -582,23 +530,6 @@ class PayrollKomponenController extends Controller
             'tier_counts_late' => $request->boolean('tier_counts_late'),
             'tier_requires_shift' => $request->boolean('tier_requires_shift', true),
         ];
-    }
-
-    /**
-     * Replace the component's rate table with the validated one, or drop it
-     * when the component no longer pays per on-time day.
-     *
-     * @param  list<array{min_days: int, max_days: int|null, amount: float}>|null  $tiers
-     */
-    private function syncTiers(PayrollComponent $component, ?array $tiers): void
-    {
-        DB::transaction(function () use ($component, $tiers): void {
-            $component->tiers()->delete();
-
-            foreach ($tiers ?? [] as $tier) {
-                $component->tiers()->create([...$tier, 'tenant_id' => $component->tenant_id]);
-            }
-        });
     }
 
     private function ensureOwnership(Request $request, int|string|null $tenantId): void

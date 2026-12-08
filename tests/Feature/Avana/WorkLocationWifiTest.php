@@ -40,12 +40,17 @@ it('registers an office WiFi with a normalised BSSID', function (): void {
         ->and($wifi->tenant_id)->toBe($this->office->tenant_id);
 });
 
-it('refuses a network identified by its name alone', function (): void {
+it('registers an office WiFi by its name (SSID) alone', function (): void {
     actingAs($this->admin)
-        ->post($this->wifiUrl, ['ssid' => 'Labedo-Office', 'status' => 'active'])
-        ->assertSessionHasErrors(['bssid', 'public_ip']);
+        ->post($this->wifiUrl, ['ssid' => ' Labedo-Office ', 'status' => 'active'])
+        ->assertRedirect()
+        ->assertSessionHasNoErrors();
 
-    expect($this->office->wifis()->count())->toBe(0);
+    $wifi = $this->office->wifis()->sole();
+
+    expect($wifi->ssid)->toBe('Labedo-Office')
+        ->and($wifi->bssid)->toBeNull()
+        ->and($wifi->public_ip)->toBeNull();
 });
 
 it('rejects malformed BSSIDs and IPs', function (): void {

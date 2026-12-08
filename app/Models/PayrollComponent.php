@@ -27,7 +27,7 @@ final class PayrollComponent extends Model
 
     /**
      * Paid for each day the employee clocked in on time for a rostered shift,
-     * at the rate of the band (on the component's tier table) their count of
+     * at the rate of the band (on each Master Gaji's tier table) their count of
      * such days falls in — a meal allowance that rises with punctuality.
      */
     public const BASIS_PER_ON_TIME_DAY = 'per_on_time_day';
@@ -80,12 +80,6 @@ final class PayrollComponent extends Model
     public function tenant(): BelongsTo
     {
         return $this->belongsTo(Tenant::class);
-    }
-
-    /** The rate bands of a Per Hari Tepat Waktu component, lowest first. */
-    public function tiers(): HasMany
-    {
-        return $this->hasMany(PayrollComponentTier::class)->orderBy('min_days');
     }
 
     public function salaryComponents(): HasMany

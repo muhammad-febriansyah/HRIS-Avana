@@ -12,9 +12,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /**
  * An office WiFi network that proves an employee is at a work location.
  *
- * The SSID is only a label: anyone can broadcast a hotspot with the same name.
- * A punch matches on the router's BSSID (sent by the Android app) or on the
- * office's public IP (seen by the server), so at least one of those is kept.
+ * A punch matches on the router's BSSID (sent by the Android app), the
+ * office's public IP (seen by the server), or the WiFi name (SSID).
  */
 final class WorkLocationWifi extends Model
 {
@@ -39,8 +38,27 @@ final class WorkLocationWifi extends Model
         return implode(':', str_split($hex, 2));
     }
 
-    /** Whether this network vouches for a punch from the given BSSID or IP. */
-    public function matches(?string $bssid, ?string $ip): bool
+    /**
+     * Normalise an SSID for case-insensitive matching, stripping quotes that
+     * Android wraps around network names and ignoring OS placeholders.
+     */
+    public static function normaliseSsid(?string $ssid): ?string
+    {
+        $clean = trim((string) $ssid);
+
+        if (strlen($clean) >= 2 && str_starts_with($clean, '"') && str_ends_with($clean, '"')) {
+            $clean = trim(substr($clean, 1, -1));
+        }
+
+        if ($clean === '' || strtolower($clean) === '<unknown ssid>') {
+            return null;
+        }
+
+        return mb_strtolower($clean);
+    }
+
+    /** Whether this network vouches for a punch from the given BSSID, IP, or SSID. */
+    public function matches(?string $bssid, ?string $ip, ?string $ssid = null): bool
     {
         $bssid = self::normaliseBssid($bssid);
 
@@ -48,7 +66,14 @@ final class WorkLocationWifi extends Model
             return true;
         }
 
-        return $this->public_ip !== null && $ip !== null && $this->public_ip === $ip;
+        if ($this->public_ip !== null && $ip !== null && $this->public_ip === $ip) {
+            return true;
+        }
+
+        $registeredSsid = self::normaliseSsid($this->ssid);
+        $incomingSsid = self::normaliseSsid($ssid);
+
+        return $registeredSsid !== null && $incomingSsid !== null && $registeredSsid === $incomingSsid;
     }
 
     /**
