@@ -55,6 +55,7 @@ beforeEach(function (): void {
         Route::get('payroll/dashboard', [PayrollController::class, 'dashboard'])->name('payroll.dashboard');
         Route::get('payroll/periods/create', [PayrollController::class, 'createPeriod'])->name('payroll.periods.create');
         Route::post('payroll/periods', [PayrollController::class, 'storePeriod'])->name('payroll.periods.store');
+        Route::put('payroll/periods/{payrollPeriod}', [PayrollController::class, 'updatePeriod'])->name('payroll.periods.update');
         Route::post('payroll/run', [PayrollController::class, 'run'])->name('payroll.run');
     });
 });
@@ -452,6 +453,156 @@ it('lets a regular period sit inside the year a THR period spans', function (): 
 
     expect(PayrollPeriod::forTenant($this->tenant->id)->regular()->where('name', 'Agustus 2026')->exists())
         ->toBeTrue();
+});
+
+it('updates a draft payroll period in place', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'draft',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Gaji Agustus (revisi)',
+            'start_date' => '2026-08-05',
+            'end_date' => '2026-08-31',
+            'pay_date' => '2026-09-05',
+        ])
+        ->assertSessionHas('success');
+
+    $period->refresh();
+
+    expect($period->name)->toBe('Gaji Agustus (revisi)');
+    expect($period->start_date->toDateString())->toBe('2026-08-05');
+    expect($period->end_date->toDateString())->toBe('2026-08-31');
+    expect($period->pay_date?->toDateString())->toBe('2026-09-05');
+    expect($period->cycle)->toBe('monthly');
+});
+
+it('lets an edited period keep its own days without an overlap error', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'draft',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Agustus 2026',
+            'start_date' => '2026-08-01',
+            'end_date' => '2026-08-31',
+        ])
+        ->assertSessionHasNoErrors();
+});
+
+it('rejects an edited period that would overlap another period', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'draft',
+    ]);
+
+    PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260901',
+        'name' => 'September 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-09-01',
+        'end_date' => '2026-09-30',
+        'status' => 'draft',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Agustus 2026',
+            'start_date' => '2026-08-15',
+            'end_date' => '2026-09-14',
+        ])
+        ->assertSessionHasErrors(['start_date']);
+});
+
+it('refuses to edit a period whose latest run is already approved', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'approved',
+    ]);
+
+    PayrollRun::create([
+        'tenant_id' => $this->tenant->id,
+        'payroll_period_id' => $period->id,
+        'status' => 'approved',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Agustus 2026',
+            'start_date' => '2026-08-05',
+            'end_date' => '2026-08-31',
+        ])
+        ->assertSessionHasErrors(['payroll']);
+
+    expect($period->refresh()->start_date->toDateString())->toBe('2026-08-01');
+});
+
+it('refuses to edit a THR period', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'THR-2026',
+        'name' => 'THR 2026',
+        'type' => PayrollPeriod::TYPE_THR,
+        'cycle' => 'monthly',
+        'start_date' => '2026-01-01',
+        'end_date' => '2026-12-31',
+        'status' => 'draft',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'THR 2026',
+            'start_date' => '2026-01-01',
+            'end_date' => '2026-12-31',
+        ])
+        ->assertSessionHasErrors(['payroll']);
+});
+
+it('forbids editing a period from another tenant', function (): void {
+    $otherTenant = Tenant::create(['name' => 'PT Lain', 'slug' => 'pt-lain']);
+
+    $period = PayrollPeriod::create([
+        'tenant_id' => $otherTenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'draft',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Bajak',
+            'start_date' => '2026-08-01',
+            'end_date' => '2026-08-31',
+        ])
+        ->assertForbidden();
 });
 
 it('previews any chosen employee\'s slip without saving a run', function (): void {

@@ -56,6 +56,12 @@ final class PayrollPeriodResource extends JsonResource
             'mulai' => $this->start_date?->format('d M Y'),
             'selesai' => $this->end_date?->format('d M Y'),
             'bayar' => $this->pay_date?->format('d M Y'),
+            // ISO originals behind the formatted labels — the edit dialog
+            // pre-fills its date pickers from these.
+            'start_date' => $this->start_date?->toDateString(),
+            'end_date' => $this->end_date?->toDateString(),
+            'pay_date' => $this->pay_date?->toDateString(),
+            'type' => $this->type,
             'karyawan' => (int) ($latestRun?->employee_count
                 ?? ($this->relationLoaded('runs') ? $this->runs->sum('employee_count') : 0)),
             'netR' => self::rupiah($latestRun?->total_net ?? 0),

@@ -250,6 +250,7 @@ Route::middleware(['auth', 'verified', EnsureAvanaAccess::class, LogPageActivity
     Route::get('payroll/dashboard', [PayrollController::class, 'dashboard'])->name('payroll.dashboard');
     Route::get('payroll/periods/create', [PayrollController::class, 'createPeriod'])->name('payroll.periods.create');
     Route::post('payroll/periods', [PayrollController::class, 'storePeriod'])->name('payroll.periods.store');
+    Route::put('payroll/periods/{payrollPeriod}', [PayrollController::class, 'updatePeriod'])->name('payroll.periods.update');
     Route::get('payroll/perhitungan-hari', [DayCalcMethodController::class, 'index'])->name('payroll.perhitungan-hari');
     Route::post('payroll/perhitungan-hari', [DayCalcMethodController::class, 'store'])->name('payroll.perhitungan-hari.store');
     Route::put('payroll/perhitungan-hari/{perhitunganHari}', [DayCalcMethodController::class, 'update'])->name('payroll.perhitungan-hari.update');

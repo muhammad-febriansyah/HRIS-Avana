@@ -17,12 +17,13 @@ import {
 } from '@/lib/avana';
 import { LockedAlert } from './components';
 import { ImportModal } from './import-modal';
+import { PeriodEditModal } from './period-edit-modal';
 import { PeriodTable } from './period-table';
 import { RecipientsTable } from './recipients-table';
 import { SetupChecklist } from './setup-checklist';
 import { SlipDetail } from './slip-detail';
 import { SummaryCard } from './summary-card';
-import type { FlashProps, PayrollProps } from './types';
+import type { FlashProps, PayrollProps, Period } from './types';
 
 const exportItem: CSSProperties = {
     display: 'flex',
@@ -190,6 +191,7 @@ export default function AvanaPayroll({
     const [processing, setProcessing] = useState(false);
     const [approvalOpen, setApprovalOpen] = useState(false);
     const [approvalNote, setApprovalNote] = useState('');
+    const [editPeriod, setEditPeriod] = useState<Period | null>(null);
 
     useEffect(() => {
         if (flash?.success) {
@@ -1006,6 +1008,7 @@ export default function AvanaPayroll({
                         periods={periods.data}
                         meta={meta}
                         onGoToPage={goToPage}
+                        onEdit={setEditPeriod}
                         onApprove={rowApprove}
                         onLock={rowLock}
                         onTransfer={rowTransfer}
@@ -1047,6 +1050,13 @@ export default function AvanaPayroll({
                     error={errors?.payroll}
                     onCancel={() => setRunOpen(false)}
                     onConfirm={confirmRun}
+                />
+            )}
+
+            {editPeriod && (
+                <PeriodEditModal
+                    period={editPeriod}
+                    onClose={() => setEditPeriod(null)}
                 />
             )}
 

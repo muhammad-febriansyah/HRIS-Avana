@@ -1373,6 +1373,89 @@ class PayrollController extends Controller
     }
 
     /**
+     * Update a draft (or still-calculated) payroll period's name and date
+     * range. Refused once its latest run is approved/locked — the figures are
+     * already committed — and for THR periods, which the generator owns.
+     */
+    public function updatePeriod(Request $request, PayrollPeriod $payrollPeriod): RedirectResponse
+    {
+        $this->authorize('update', $payrollPeriod);
+
+        abort_if($payrollPeriod->tenant_id !== $request->user()->tenant_id, 404);
+
+        if ($payrollPeriod->type === PayrollPeriod::TYPE_THR) {
+            throw ValidationException::withMessages([
+                'payroll' => 'Periode THR tidak dapat diedit — hapus lalu buat ulang lewat Generate THR.',
+            ]);
+        }
+
+        $latestRun = $payrollPeriod->runs()->orderByDesc('id')->first();
+
+        if ($latestRun !== null && in_array($latestRun->status, ['approved', 'locked', 'paid'], true)) {
+            throw ValidationException::withMessages([
+                'payroll' => 'Periode sudah disetujui atau dikunci — tidak bisa diubah lagi.',
+            ]);
+        }
+
+        // `after`, not `after_or_equal`: same rule as storePeriod — a one-day
+        // period collapses every prorated salary to 1/25 of itself.
+        $data = $request->validate([
+            'name' => ['required', 'string', 'max:255'],
+            'start_date' => ['required', 'date'],
+            'end_date' => ['required', 'date', 'after:start_date'],
+            'pay_date' => ['nullable', 'date'],
+        ], [
+            'end_date.after' => 'Periode tidak boleh satu hari — tanggal selesai harus setelah tanggal mulai. Gaji bulanan yang diprorata akan terpotong mengikuti panjang periode.',
+        ]);
+
+        // Same double-pay guard as storePeriod, minus the period being edited:
+        // its own days must not count as an overlap against itself.
+        $overlapping = PayrollPeriod::forTenant($request->user()->tenant_id)
+            ->regular()
+            ->where('cycle', $payrollPeriod->cycle)
+            ->where('id', '!=', $payrollPeriod->id)
+            ->whereNotNull('start_date')
+            ->whereNotNull('end_date')
+            ->whereDate('start_date', '<=', $data['end_date'])
+            ->whereDate('end_date', '>=', $data['start_date'])
+            ->first();
+
+        if ($overlapping !== null) {
+            throw ValidationException::withMessages([
+                'start_date' => 'Rentang ini beririsan dengan periode '
+                    .($overlapping->name ?? $overlapping->code)
+                    .' ('.$overlapping->start_date->format('d M Y').'–'.$overlapping->end_date->format('d M Y').'). '
+                    .'Satu hari kerja hanya boleh masuk satu periode payroll per siklus.',
+            ]);
+        }
+
+        $salaryChangeInsidePeriod = EmployeeSalaryComponent::forTenant($request->user()->tenant_id)
+            ->where(fn ($query) => $query->whereNull('status')->orWhereIn('status', ['active', 'pending_approval']))
+            ->whereDate('effective_start_date', '>', $data['start_date'])
+            ->whereDate('effective_start_date', '<=', $data['end_date'])
+            ->exists();
+
+        if ($salaryChangeInsidePeriod) {
+            throw ValidationException::withMessages([
+                'start_date' => 'Rentang periode membelah perubahan gaji yang sudah dijadwalkan. Sesuaikan awal/akhir periode agar perubahan gaji jatuh tepat pada awal periode.',
+            ]);
+        }
+
+        $payrollPeriod->update([
+            'name' => $data['name'],
+            'start_date' => $data['start_date'],
+            'end_date' => $data['end_date'],
+            'pay_date' => $data['pay_date'] ?? null,
+        ]);
+
+        return back()
+            ->with('success', 'Periode payroll diperbarui')
+            ->with('warning', $latestRun !== null
+                ? 'Rentang/tanggal berubah setelah perhitungan terakhir — jalankan ulang payroll agar angka mengikuti periode baru.'
+                : null);
+    }
+
+    /**
      * Build a unique per-tenant period code from its cycle and start date.
      */
     private function generatePeriodCode(int $tenantId, string $cycle, string $start): string

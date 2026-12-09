@@ -6,6 +6,7 @@ interface PeriodTableProps {
     periods: Period[];
     meta: PaginationMeta;
     onGoToPage: (page: number) => void;
+    onEdit: (period: Period) => void;
     onApprove: (periodId: number) => void;
     onLock: (periodId: number) => void;
     onTransfer: (periodId: number) => void;
@@ -16,6 +17,7 @@ export function PeriodTable({
     periods,
     meta,
     onGoToPage,
+    onEdit,
     onApprove,
     onLock,
     onTransfer,
@@ -222,36 +224,60 @@ export function PeriodTable({
                                             textAlign: 'right',
                                         }}
                                     >
-                                        {period.run_status === 'calculated' && (
-                                            <ActionBtn
-                                                icon="check"
-                                                label="Setujui"
-                                                variant="success"
-                                                onClick={() =>
-                                                    onApprove(period.id)
-                                                }
-                                            />
-                                        )}
-                                        {period.run_status === 'approved' && (
-                                            <ActionBtn
-                                                icon="lock"
-                                                label="Kunci"
-                                                variant="warning"
-                                                onClick={() =>
-                                                    onLock(period.id)
-                                                }
-                                            />
-                                        )}
-                                        {period.run_status === 'locked' && (
-                                            <ActionBtn
-                                                icon="download"
-                                                label="Transfer"
-                                                variant="neutral"
-                                                onClick={() =>
-                                                    onTransfer(period.id)
-                                                }
-                                            />
-                                        )}
+                                        <div
+                                            style={{
+                                                display: 'inline-flex',
+                                                gap: 6,
+                                            }}
+                                        >
+                                            {/* Editing dies with the run's approval/lock, so the button only
+                                                exists on periods the backend would still accept. THR rows
+                                                are generator-owned and never editable. */}
+                                            {period.type !== 'thr' &&
+                                                (period.run_status === null ||
+                                                    period.run_status ===
+                                                        'calculated') && (
+                                                    <ActionBtn
+                                                        icon="pencil"
+                                                        label="Edit Periode"
+                                                        onClick={() =>
+                                                            onEdit(period)
+                                                        }
+                                                    />
+                                                )}
+                                            {period.run_status ===
+                                                'calculated' && (
+                                                <ActionBtn
+                                                    icon="check"
+                                                    label="Setujui"
+                                                    variant="success"
+                                                    onClick={() =>
+                                                        onApprove(period.id)
+                                                    }
+                                                />
+                                            )}
+                                            {period.run_status ===
+                                                'approved' && (
+                                                <ActionBtn
+                                                    icon="lock"
+                                                    label="Kunci"
+                                                    variant="warning"
+                                                    onClick={() =>
+                                                        onLock(period.id)
+                                                    }
+                                                />
+                                            )}
+                                            {period.run_status === 'locked' && (
+                                                <ActionBtn
+                                                    icon="download"
+                                                    label="Transfer"
+                                                    variant="neutral"
+                                                    onClick={() =>
+                                                        onTransfer(period.id)
+                                                    }
+                                                />
+                                            )}
+                                        </div>
                                     </td>
                                 </tr>
                             );

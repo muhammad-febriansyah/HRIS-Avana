@@ -14,6 +14,14 @@ export interface Period {
     mulai: string | null;
     selesai: string | null;
     bayar: string | null;
+    /** ISO date behind `mulai` — the edit dialog pre-fills from this. */
+    start_date: string | null;
+    /** ISO date behind `selesai`. */
+    end_date: string | null;
+    /** ISO date behind `bayar`. */
+    pay_date: string | null;
+    /** `thr` periods are generator-owned and cannot be edited. */
+    type?: string | null;
     karyawan: number;
     netR: string;
     grossR: string;
