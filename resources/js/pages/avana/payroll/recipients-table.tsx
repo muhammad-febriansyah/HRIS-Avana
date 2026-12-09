@@ -16,21 +16,6 @@ const th: CSSProperties = {
 };
 const td: CSSProperties = { fontSize: 13, color: C.text, padding: '12px 16px' };
 
-const METHOD_LABEL: Record<string, string> = {
-    ter_bulanan: 'TER Bulanan',
-    ter_harian: 'TER Harian',
-    '50pct_pasal17': '50% × Pasal 17',
-    pasal17: 'Pasal 17',
-};
-
-const SCHEME_OPTIONS: { value: string; label: string }[] = [
-    { value: '', label: 'Semua skema' },
-    { value: 'ter_bulanan', label: 'TER Bulanan' },
-    { value: 'ter_harian', label: 'TER Harian' },
-    { value: 'pasal17', label: 'Pasal 17' },
-    { value: '50pct_pasal17', label: '50% × Pasal 17' },
-];
-
 export function RecipientsTable({
     recipients,
     meta,
@@ -49,7 +34,6 @@ export function RecipientsTable({
     // people with four wrong figures should cost four recomputations, so the
     // rows are selectable and only those are sent back to the engine.
     const [selected, setSelected] = useState<number[]>([]);
-    const scheme = filters.scheme ?? '';
     const onlyPaid = filters.only_paid === '1' || filters.only_paid === true;
 
     const toggle = (employeeId: number) =>
@@ -97,7 +81,6 @@ export function RecipientsTable({
             {
                 period: periodId ?? undefined,
                 search: q || undefined,
-                scheme: scheme || undefined,
                 only_paid: onlyPaid ? '1' : undefined,
                 ...patch,
             },
@@ -168,29 +151,6 @@ export function RecipientsTable({
                             Hitung Ulang ({selected.length})
                         </button>
                     )}
-                    {/* Tax scheme filter */}
-                    <select
-                        value={scheme}
-                        onChange={(e) =>
-                            apply({ scheme: e.target.value || undefined })
-                        }
-                        style={{
-                            height: 34,
-                            border: `1px solid ${C.border}`,
-                            borderRadius: 8,
-                            padding: '0 10px',
-                            fontSize: 13,
-                            color: C.text,
-                            background: '#fff',
-                            cursor: 'pointer',
-                        }}
-                    >
-                        {SCHEME_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                                {o.label}
-                            </option>
-                        ))}
-                    </select>
                     {/* Only-paid toggle */}
                     <button
                         type="button"
@@ -267,7 +227,7 @@ export function RecipientsTable({
                 >
                     <AIcon name="users" size={28} color={C.faint} />
                     <div style={{ marginTop: 8 }}>
-                        {filters.search || scheme || onlyPaid
+                        {filters.search || onlyPaid
                             ? 'Tidak ada penerima yang cocok dengan filter.'
                             : 'Belum ada penerima gaji untuk periode ini. Jalankan proses gaji terlebih dahulu.'}
                     </div>
@@ -304,7 +264,6 @@ export function RecipientsTable({
                                 <th style={{ ...th, textAlign: 'right' }}>
                                     Take Home
                                 </th>
-                                <th style={th}>Skema Pajak</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -382,28 +341,6 @@ export function RecipientsTable({
                                         }}
                                     >
                                         {r.net}
-                                    </td>
-                                    <td style={td}>
-                                        {r.tax_method ? (
-                                            <span
-                                                style={{
-                                                    fontSize: 11.5,
-                                                    fontWeight: 600,
-                                                    padding: '3px 9px',
-                                                    borderRadius: 6,
-                                                    color: C.primary,
-                                                    background:
-                                                        'rgba(47,84,201,.1)',
-                                                }}
-                                            >
-                                                {METHOD_LABEL[r.tax_method] ??
-                                                    r.tax_method}
-                                            </span>
-                                        ) : (
-                                            <span style={{ color: C.faint }}>
-                                                —
-                                            </span>
-                                        )}
                                     </td>
                                 </tr>
                             ))}
