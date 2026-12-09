@@ -173,6 +173,7 @@ export default function AvanaPayroll({
     stale_run,
     calculation,
     pending_attendance_cut_off,
+    missing_absence_penalty_rule,
     checklist,
     filters,
 }: PayrollProps) {
@@ -818,6 +819,65 @@ export default function AvanaPayroll({
                 {isLocked && <LockedAlert />}
 
                 {calculation && <CalculationNotice calculation={calculation} />}
+
+                {missing_absence_penalty_rule && !isLocked && (
+                    <div
+                        role="alert"
+                        style={{
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'space-between',
+                            gap: 12,
+                            flexWrap: 'wrap',
+                            padding: '12px 16px',
+                            borderRadius: 10,
+                            background: '#FFFBEB',
+                            border: '1px solid #FDE68A',
+                            marginBottom: 16,
+                        }}
+                    >
+                        <div
+                            style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                gap: 10,
+                                flex: 1,
+                                minWidth: 240,
+                            }}
+                        >
+                            <AIcon
+                                name="triangle-alert"
+                                size={18}
+                                color="#B45309"
+                            />
+                            <div style={{ fontSize: 13, color: '#92400E' }}>
+                                <strong>Aturan Denda Alpa belum diatur.</strong>{' '}
+                                Karyawan yang Alpa tidak akan dikenakan potongan
+                                otomatis di payroll sampai Anda mengaturnya di{' '}
+                                <strong>Sanksi Absensi</strong>.
+                            </div>
+                        </div>
+                        <Link
+                            href="/avana/sanksi"
+                            style={{
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                gap: 6,
+                                padding: '6px 12px',
+                                borderRadius: 8,
+                                background: '#B45309',
+                                color: '#fff',
+                                fontSize: 12.5,
+                                fontWeight: 600,
+                                textDecoration: 'none',
+                                whiteSpace: 'nowrap',
+                            }}
+                        >
+                            Atur Denda Alpa
+                            <AIcon name="arrow-right" size={14} color="#fff" />
+                        </Link>
+                    </div>
+                )}
 
                 {stale_run && !isLocked && (
                     <div

@@ -55,8 +55,8 @@ export interface PenaltyRule {
     is_active: boolean;
 }
 
-/** How a Denda Alpa band charges: per Alpa day, or once for the period. */
-export type AbsenceFineMode = 'per_day' | 'per_period';
+/** How a Denda Alpa band charges: per Alpa day, once for the period, or proportionally from basic wage. */
+export type AbsenceFineMode = 'per_day' | 'per_period' | 'proportional';
 
 /**
  * One band of the tenant's Alpa fine table, matched against the Alpa days in
@@ -77,6 +77,7 @@ export interface AbsenceRule {
 export const ABSENCE_MODE_LABELS: Record<AbsenceFineMode, string> = {
     per_day: 'Per hari Alpa',
     per_period: 'Sekali per periode',
+    proportional: 'Proporsional gaji pokok',
 };
 
 /** Props for the sanksi list page (`index.tsx`). */

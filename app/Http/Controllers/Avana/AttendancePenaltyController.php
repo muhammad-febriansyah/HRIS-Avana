@@ -176,13 +176,17 @@ class AttendancePenaltyController extends Controller
 
         $tenantId = (int) $request->user()->tenant_id;
 
+        $isProportional = $request->input('mode') === AbsencePenaltyRule::MODE_PROPORTIONAL;
+
         $validated = $request->validate([
             'id' => ['nullable', 'integer', Rule::exists('absence_penalty_rules', 'id')->where('tenant_id', $tenantId)],
             'min_days' => ['required', 'integer', 'min:1', 'max:31'],
             // Null is the open-ended last band ("3 hari ke atas").
             'max_days' => ['nullable', 'integer', 'min:1', 'max:31', 'gte:min_days'],
             'mode' => ['required', Rule::in(AbsencePenaltyRule::MODES)],
-            'amount' => ['required', 'numeric', 'min:1'],
+            'amount' => $isProportional
+                ? ['nullable', 'numeric', 'min:0']
+                : ['required', 'numeric', 'min:1'],
             'replaces_proration' => ['required', 'boolean'],
             'is_active' => ['nullable', 'boolean'],
             'employee_ids' => ['nullable', 'array'],
@@ -197,8 +201,8 @@ class AttendancePenaltyController extends Controller
             'min_days' => $validated['min_days'],
             'max_days' => $validated['max_days'] ?? null,
             'mode' => $validated['mode'],
-            'amount' => $validated['amount'],
-            'replaces_proration' => $validated['replaces_proration'],
+            'amount' => $isProportional ? 0 : $validated['amount'],
+            'replaces_proration' => $isProportional ? false : $validated['replaces_proration'],
             'is_active' => $validated['is_active'] ?? true,
         ];
 

@@ -31,8 +31,11 @@ final class AbsencePenaltyRule extends Model
     /** The amount is charged once when the period's Alpa days fall in the band. */
     public const MODE_PER_PERIOD = 'per_period';
 
+    /** Deducts basic wage proportionally (basic / day divisor * Alpa days). */
+    public const MODE_PROPORTIONAL = 'proportional';
+
     /** @var array<int, string> */
-    public const MODES = [self::MODE_PER_DAY, self::MODE_PER_PERIOD];
+    public const MODES = [self::MODE_PER_DAY, self::MODE_PER_PERIOD, self::MODE_PROPORTIONAL];
 
     protected $guarded = [];
 
@@ -114,6 +117,10 @@ final class AbsencePenaltyRule extends Model
      */
     public function fineFor(int $days): float
     {
+        if ($this->mode === self::MODE_PROPORTIONAL) {
+            return 0.0;
+        }
+
         $amount = (float) $this->amount;
 
         return round($this->mode === self::MODE_PER_PERIOD ? $amount : $amount * $days, 2);

@@ -96,6 +96,25 @@ describe('Sanksi Absensi screen', function (): void {
                 ->has('auto_alpa_enabled'));
     });
 
+    it('stores a proportional band without requiring a nominal amount', function (): void {
+        actingAs($this->admin)->post(route('avana.sanksi.aturan-alpa.store'), [
+            'min_days' => 1,
+            'max_days' => null,
+            'mode' => AbsencePenaltyRule::MODE_PROPORTIONAL,
+            'amount' => 0,
+            'replaces_proration' => false,
+            'is_active' => true,
+            'employee_ids' => [],
+        ])->assertSessionHas('success');
+
+        $rule = AbsencePenaltyRule::forTenant($this->tenant->id)->sole();
+
+        expect($rule->mode)->toBe(AbsencePenaltyRule::MODE_PROPORTIONAL)
+            ->and((float) $rule->amount)->toBe(0.0)
+            ->and($rule->replaces_proration)->toBeFalse()
+            ->and($rule->fineFor(3))->toBe(0.0);
+    });
+
     it('stores a band narrowed to chosen employees', function (): void {
         $employees = Employee::forTenant($this->tenant->id)->orderBy('id')->limit(2)->pluck('id')->all();
 
@@ -274,7 +293,41 @@ describe('payroll', function (): void {
             ->and($names)->toContain('Potongan Alpa (2 hari)');
     });
 
-    it('leaves an employee outside a narrowed band to the proportional cut', function (): void {
+    it('deducts nothing when no Denda Alpa rule is configured', function (): void {
+        writeAlpaDays($this, 2);
+
+        $item = runAlpaFinePayroll($this);
+        $names = deductionNames($item);
+
+        expect($item->calculation_snapshot['absence_fine'])->toBeNull()
+            ->and($item->calculation_snapshot['absence']['skipped'])->toBe('aturan_denda_alpa_belum_diatur')
+            ->and((float) $item->calculation_snapshot['absence']['amount'])->toBe(0.0)
+            ->and($names->filter(fn (string $name): bool => str_starts_with($name, 'Potongan Alpa') || str_starts_with($name, 'Denda Alpa')))->toBeEmpty();
+    });
+
+    it('charges proportional Potongan Alpa when a proportional band is configured', function (): void {
+        alpaBand($this, [
+            'min_days' => 1,
+            'max_days' => null,
+            'mode' => AbsencePenaltyRule::MODE_PROPORTIONAL,
+            'amount' => 0,
+            'replaces_proration' => false,
+        ]);
+        $before = runAlpaFinePayroll($this);
+        writeAlpaDays($this, 2);
+
+        $item = runAlpaFinePayroll($this);
+        $snapshot = $item->calculation_snapshot;
+        $line = collect($snapshot['deductions'])->firstWhere('name', 'Potongan Alpa (2 hari)');
+
+        expect($line)->not->toBeNull()
+            ->and((float) $line['amount'])->toBe(600_000.0)
+            ->and($snapshot['absence']['skipped'])->toBeNull()
+            ->and(deductionNames($item)->filter(fn (string $name): bool => str_starts_with($name, 'Denda Alpa')))->toBeEmpty()
+            ->and((float) $item->taxable_gross)->toBe((float) $before->taxable_gross - 600_000.0);
+    });
+
+    it('deducts nothing for an employee outside a narrowed band', function (): void {
         $other = Employee::forTenant($this->tenant->id)->whereKeyNot($this->employee->id)->firstOrFail();
         alpaBand($this, ['amount' => 50_000], [$other->id]);
         writeAlpaDays($this, 2);
@@ -282,17 +335,39 @@ describe('payroll', function (): void {
         $item = runAlpaFinePayroll($this);
 
         expect($item->calculation_snapshot['absence_fine'])->toBeNull()
-            ->and(deductionNames($item))->toContain('Potongan Alpa (2 hari)');
+            ->and($item->calculation_snapshot['absence']['skipped'])->toBe('aturan_denda_alpa_belum_diatur')
+            ->and(deductionNames($item)->filter(fn (string $name): bool => str_starts_with($name, 'Potongan Alpa')))->toBeEmpty();
     });
 
-    it('keeps the proportional cut when no band covers the Alpa count', function (): void {
+    it('deducts nothing when no band covers the Alpa count', function (): void {
         alpaBand($this, ['min_days' => 3, 'max_days' => null, 'amount' => 50_000]);
         writeAlpaDays($this, 2);
 
         $item = runAlpaFinePayroll($this);
 
         expect($item->calculation_snapshot['absence_fine'])->toBeNull()
-            ->and(deductionNames($item))->toContain('Potongan Alpa (2 hari)');
+            ->and($item->calculation_snapshot['absence']['skipped'])->toBe('aturan_denda_alpa_belum_diatur')
+            ->and(deductionNames($item)->filter(fn (string $name): bool => str_starts_with($name, 'Potongan Alpa')))->toBeEmpty();
+    });
+
+    it('flags missing_absence_penalty_rule on payroll index until an active rule exists', function (): void {
+        actingAs($this->admin)
+            ->get('/avana/payroll')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('missing_absence_penalty_rule', true),
+            );
+
+        alpaBand($this, [
+            'mode' => AbsencePenaltyRule::MODE_PROPORTIONAL,
+            'amount' => 0,
+            'replaces_proration' => false,
+        ]);
+
+        actingAs($this->admin)
+            ->get('/avana/payroll')
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('missing_absence_penalty_rule', false),
+            );
     });
 
     it('fines nothing without Alpa days', function (): void {

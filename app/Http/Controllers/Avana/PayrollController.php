@@ -293,6 +293,9 @@ class PayrollController extends Controller
             'pending_attendance_cut_off' => $selectedRun !== null
                 ? $this->deferredAttendanceCutOff($selectedRun, $tenantId)
                 : null,
+            'missing_absence_penalty_rule' => ! AbsencePenaltyRule::forTenant($tenantId)
+                ->where('is_active', true)
+                ->exists(),
             'checklist' => $this->setupChecklist($tenantId),
             'filters' => $request->only(['search', 'status', 'per_page', 'period', 'scheme', 'only_paid', 'slip_employee']),
         ]);
@@ -846,6 +849,7 @@ class PayrollController extends Controller
             DB::table('overtime_rates')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('overtime_salary_bands')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('attendance_penalty_rules')->where('tenant_id', $tenantId)->max('updated_at'),
+            DB::table('absence_penalty_rules')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('paydays')->where('tenant_id', $tenantId)->max('updated_at'),
             DB::table('employee_bpjs_profiles')->where('tenant_id', $tenantId)->max('updated_at'),
         ];
@@ -3383,9 +3387,9 @@ class PayrollController extends Controller
         // Potongan Alpa below, so the same day is never charged twice.
         $absenceFine = $this->absenceFineFor($employee, $tenantId, $absentDays);
 
-        // Potongan Alpa: the wage of a day not worked is not owed. It is pay
-        // never earned rather than a charge on pay earned, so it comes off the
-        // PPh 21 base as well; the BPJS base stays on the contracted wage.
+        // Potongan Alpa: only applied when an active Denda Alpa rule covers
+        // the employee's Alpa count (either in proportional mode, or a fine
+        // band that keeps proration alongside the fine).
         $absence = $this->absenceDeduction(
             $employee,
             $tenantId,
@@ -3395,7 +3399,7 @@ class PayrollController extends Controller
             $basic,
             $basicFollowsAttendance,
             $hasAbsentDayRate,
-            ($absenceFine['replaces_proration'] ?? false) === true,
+            $absenceFine,
         );
 
         if ($absence !== null && $absence['amount'] > 0) {
@@ -4035,19 +4039,15 @@ class PayrollController extends Controller
 
     /**
      * Potongan Alpa: the basic wage for each day marked Alpa in the window —
-     * no work, no pay (UU 13/2003 Pasal 93 ayat 1).
-     *
-     * The daily wage is the full monthly basic over the Master Gaji's Jumlah
-     * Hari divisor, or over the Monday–Friday days in the window when no
-     * divisor is set. Nothing is docked when the basic wage already follows
-     * attendance — paid per present day, or prorated by present days through
-     * the master — since the missing day is then already unpaid. Capped at
-     * the basic actually paid, so a month of Alpa never turns pay negative.
+     * applied only when the tenant has configured an active Denda Alpa rule
+     * that covers the employee's Alpa count (proportional mode, or a fine band
+     * with replaces_proration = false).
      *
      * @param  array{0: string, 1: string}|null  $range
+     * @param  array{rule_id: int, days: int, mode: string, rate: float, amount: float, min_days: int, max_days: int|null, replaces_proration: bool}|null  $absenceFine
      * @return array{days: int, amount: float, daily_rate: float, divisor: int, divisor_source: string, skipped: string|null}|null
      */
-    private function absenceDeduction(Employee $employee, int $tenantId, ?array $range, ?SalaryMaster $master, float $fullBasic, float $paidBasic, bool $basicFollowsAttendance, bool $hasAbsentDayRate = false, bool $replacedByFine = false): ?array
+    private function absenceDeduction(Employee $employee, int $tenantId, ?array $range, ?SalaryMaster $master, float $fullBasic, float $paidBasic, bool $basicFollowsAttendance, bool $hasAbsentDayRate = false, ?array $absenceFine = null): ?array
     {
         if ($range === null) {
             return null;
@@ -4068,10 +4068,16 @@ class PayrollController extends Controller
         $divisor = $masterDivisor ?? $this->weekdaysBetween($range[0], $range[1]);
         $source = $masterDivisor !== null ? 'master_gaji' : 'hari_kerja';
 
+        $replacedByFine = $absenceFine !== null
+            && $absenceFine['mode'] !== AbsencePenaltyRule::MODE_PROPORTIONAL
+            && $absenceFine['replaces_proration'];
+
         $skipped = match (true) {
             // The company set its own per-day cut for this person: charging
             // the proportional one as well would take the same day twice.
             $hasAbsentDayRate => 'potongan_per_hari_alpa',
+            // No active Denda Alpa band covers this employee's Alpa count.
+            $absenceFine === null => 'aturan_denda_alpa_belum_diatur',
             // A Denda Alpa band the company set to replace the proportional cut.
             $replacedByFine => 'denda_alpa',
             $basicFollowsAttendance => 'gaji_pokok_mengikuti_kehadiran',

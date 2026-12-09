@@ -177,6 +177,8 @@ export interface PayrollProps {
      * allowance is settled. Approval and locking are refused while it is set.
      */
     pending_attendance_cut_off: string | null;
+    /** True when the tenant has no active Denda Alpa rule configured yet. */
+    missing_absence_penalty_rule: boolean;
     /** Setup steps in documentation order, marked done from tenant data. */
     checklist: ChecklistStep[];
     /** Active employees selectable for the slip preview. */

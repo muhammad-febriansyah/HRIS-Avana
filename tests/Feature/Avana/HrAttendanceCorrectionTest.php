@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\Avana\PayrollController;
+use App\Models\AbsencePenaltyRule;
 use App\Models\Attendance;
 use App\Models\AttendanceCorrection;
 use App\Models\Employee;
@@ -268,6 +269,14 @@ describe('payroll follows the correction', function (): void {
     }
 
     it('docks an Alpa HR set, and gives it back once HR turns it into Hadir', function (): void {
+        AbsencePenaltyRule::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'min_days' => 1,
+            'max_days' => null,
+            'mode' => AbsencePenaltyRule::MODE_PROPORTIONAL,
+            'amount' => 0,
+            'replaces_proration' => false,
+        ]);
         fixPayee($this, ['status' => 'absent'])->assertSessionHas('success');
 
         $docked = runPayeePayroll($this);

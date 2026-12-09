@@ -164,10 +164,14 @@ export function AbsenceRuleCard({
             { preserveScroll: true },
         );
 
+    const isProportional = form.data.mode === 'proportional';
+
     const amountHint =
         form.data.mode === 'per_day'
             ? 'Dikalikan jumlah hari Alpa di periode, mis. Rp50.000 × 3 hari = Rp150.000.'
             : 'Dikenakan sekali bila jumlah hari Alpa di periode masuk rentang ini.';
+
+    const hasActiveRule = rules.some((rule) => rule.is_active);
 
     return (
         <div
@@ -239,6 +243,26 @@ export function AbsenceRuleCard({
                 </div>
             )}
 
+            {!hasActiveRule && (
+                <div
+                    role="alert"
+                    style={{
+                        background: '#FFF7E6',
+                        border: '1px solid #F5C26B',
+                        color: '#8A5A00',
+                        borderRadius: 8,
+                        padding: '10px 12px',
+                        fontSize: 13,
+                        marginBottom: 12,
+                    }}
+                >
+                    <strong>Aturan Denda Alpa belum diatur.</strong> Karyawan
+                    yang Alpa tidak akan dikenakan potongan di payroll sampai
+                    Anda menambahkan aturan (proporsional gaji pokok atau denda
+                    nominal).
+                </div>
+            )}
+
             {gaps.length > 0 && (
                 <div
                     role="alert"
@@ -260,8 +284,8 @@ export function AbsenceRuleCard({
                                 : `${gap.from}–${gap.to} hari`,
                         )
                         .join(', ')}
-                    . Karyawan dengan jumlah Alpa itu tetap kena Potongan Alpa
-                    proporsional.
+                    . Karyawan dengan jumlah Alpa itu tidak akan dikenakan
+                    potongan Alpa di payroll.
                 </div>
             )}
 
@@ -327,12 +351,22 @@ export function AbsenceRuleCard({
                                         whiteSpace: 'nowrap',
                                     }}
                                 >
-                                    {rp(rule.amount)}
-                                    {rule.mode === 'per_day' && (
-                                        <span style={{ color: C.faint }}>
-                                            {' '}
-                                            /hari
+                                    {rule.mode === 'proportional' ? (
+                                        <span style={{ color: C.muted }}>
+                                            Gaji Pokok ÷ Hari Kerja
                                         </span>
+                                    ) : (
+                                        <>
+                                            {rp(rule.amount)}
+                                            {rule.mode === 'per_day' && (
+                                                <span
+                                                    style={{ color: C.faint }}
+                                                >
+                                                    {' '}
+                                                    /hari
+                                                </span>
+                                            )}
+                                        </>
                                     )}
                                 </td>
                                 <td
@@ -344,9 +378,11 @@ export function AbsenceRuleCard({
                                     {audienceLabel(rule)}
                                 </td>
                                 <td style={tdStyle}>
-                                    {rule.replaces_proration
-                                        ? 'Digantikan denda'
-                                        : 'Tetap dipotong'}
+                                    {rule.mode === 'proportional'
+                                        ? 'Potongan proporsional'
+                                        : rule.replaces_proration
+                                          ? 'Hanya denda nominal'
+                                          : 'Denda + proporsional'}
                                 </td>
                                 <td
                                     style={{
@@ -388,8 +424,9 @@ export function AbsenceRuleCard({
             </div>
 
             <div style={{ fontSize: 12.5, color: C.faint, marginTop: 12 }}>
-                Denda Alpa muncul di slip sebagai “Denda Alpa (N hari)” dan
-                tidak mengurangi dasar PPh 21.
+                Aturan proporsional muncul sebagai “Potongan Alpa (N hari)”
+                (mengurangi dasar PPh 21), sedangkan denda nominal muncul
+                sebagai “Denda Alpa (N hari)” (tidak mengurangi dasar PPh 21).
             </div>
 
             {open && (
@@ -462,30 +499,65 @@ export function AbsenceRuleCard({
                                 <option value="per_period">
                                     {ABSENCE_MODE_LABELS.per_period}
                                 </option>
+                                <option value="proportional">
+                                    {ABSENCE_MODE_LABELS.proportional}
+                                </option>
                             </select>
                         </div>
-                        <div>
-                            <label style={fieldLabelStyle}>
-                                Nominal denda{' '}
-                                <span style={{ color: C.red }}>*</span>
-                            </label>
-                            <RupiahInput
-                                value={form.data.amount}
-                                onChange={(raw) => form.setData('amount', raw)}
-                                placeholder="50.000"
-                                invalid={!!form.errors.amount}
-                            />
-                            <FieldError message={form.errors.amount} />
-                            <div
-                                style={{
-                                    fontSize: 12,
-                                    color: C.faint,
-                                    marginTop: 6,
-                                }}
-                            >
-                                {amountHint}
+                        {isProportional ? (
+                            <div>
+                                <label style={fieldLabelStyle}>
+                                    Rumus potongan
+                                </label>
+                                <div
+                                    style={{
+                                        ...inputStyle,
+                                        background: '#F8FAFC',
+                                        color: C.muted,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                    }}
+                                >
+                                    Gaji Pokok ÷ Pembagi Hari × Hari Alpa
+                                </div>
+                                <div
+                                    style={{
+                                        fontSize: 12,
+                                        color: C.faint,
+                                        marginTop: 6,
+                                    }}
+                                >
+                                    Pembagi hari mengikuti Jumlah Hari di Master
+                                    Gaji, atau jumlah hari kerja (Senin–Jumat)
+                                    di periode cut-off.
+                                </div>
                             </div>
-                        </div>
+                        ) : (
+                            <div>
+                                <label style={fieldLabelStyle}>
+                                    Nominal denda{' '}
+                                    <span style={{ color: C.red }}>*</span>
+                                </label>
+                                <RupiahInput
+                                    value={form.data.amount}
+                                    onChange={(raw) =>
+                                        form.setData('amount', raw)
+                                    }
+                                    placeholder="50.000"
+                                    invalid={!!form.errors.amount}
+                                />
+                                <FieldError message={form.errors.amount} />
+                                <div
+                                    style={{
+                                        fontSize: 12,
+                                        color: C.faint,
+                                        marginTop: 6,
+                                    }}
+                                >
+                                    {amountHint}
+                                </div>
+                            </div>
+                        )}
                     </div>
 
                     <div>
@@ -543,42 +615,45 @@ export function AbsenceRuleCard({
                         )}
                     </div>
 
-                    <label
-                        style={{
-                            display: 'flex',
-                            alignItems: 'flex-start',
-                            gap: 8,
-                            fontSize: 13,
-                            color: C.text,
-                            cursor: 'pointer',
-                        }}
-                    >
-                        <input
-                            type="checkbox"
-                            style={{ marginTop: 3 }}
-                            checked={form.data.replaces_proration}
-                            onChange={(event) =>
-                                form.setData(
-                                    'replaces_proration',
-                                    event.target.checked,
-                                )
-                            }
-                        />
-                        <span>
-                            Gantikan Potongan Alpa proporsional
-                            <span
-                                style={{
-                                    display: 'block',
-                                    fontSize: 12,
-                                    color: C.muted,
-                                }}
-                            >
-                                Bila dicentang, gaji pokok tidak dipotong lagi
-                                per hari Alpa (gaji pokok ÷ Jumlah Hari) untuk
-                                karyawan yang kena aturan ini — cukup dendanya.
+                    {!isProportional && (
+                        <label
+                            style={{
+                                display: 'flex',
+                                alignItems: 'flex-start',
+                                gap: 8,
+                                fontSize: 13,
+                                color: C.text,
+                                cursor: 'pointer',
+                            }}
+                        >
+                            <input
+                                type="checkbox"
+                                style={{ marginTop: 3 }}
+                                checked={form.data.replaces_proration}
+                                onChange={(event) =>
+                                    form.setData(
+                                        'replaces_proration',
+                                        event.target.checked,
+                                    )
+                                }
+                            />
+                            <span>
+                                Hanya kenakan denda nominal (tanpa potongan
+                                proporsional)
+                                <span
+                                    style={{
+                                        display: 'block',
+                                        fontSize: 12,
+                                        color: C.muted,
+                                    }}
+                                >
+                                    Bila tidak dicentang, selain denda nominal
+                                    gaji pokok juga ikut dipotong proporsional
+                                    per hari Alpa (Gaji Pokok ÷ Jumlah Hari).
+                                </span>
                             </span>
-                        </span>
-                    </label>
+                        </label>
+                    )}
 
                     <label
                         style={{

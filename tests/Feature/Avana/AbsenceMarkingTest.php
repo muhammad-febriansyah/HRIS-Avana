@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Avana\LaporanController;
 use App\Http\Controllers\Avana\PayrollController;
+use App\Models\AbsencePenaltyRule;
 use App\Models\Attendance;
 use App\Models\AttendancePenalty;
 use App\Models\CalendarEvent;
@@ -486,6 +487,14 @@ describe('payroll', function (): void {
     }
 
     it('docks the basic wage per Alpa day over the Master Gaji divisor', function (): void {
+        AbsencePenaltyRule::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'min_days' => 1,
+            'max_days' => null,
+            'mode' => AbsencePenaltyRule::MODE_PROPORTIONAL,
+            'amount' => 0,
+            'replaces_proration' => false,
+        ]);
         markAbsentDays($this, 2);
 
         $item = runAbsencePayroll($this);
@@ -516,6 +525,14 @@ describe('payroll', function (): void {
     });
 
     it('does not dock twice when the basic is already paid per present day', function (): void {
+        AbsencePenaltyRule::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'min_days' => 1,
+            'max_days' => null,
+            'mode' => AbsencePenaltyRule::MODE_PROPORTIONAL,
+            'amount' => 0,
+            'replaces_proration' => false,
+        ]);
         PayrollComponent::forTenant($this->tenant->id)->where('code', 'BASIC')->update(['calc_basis' => 'per_present_day']);
         markAbsentDays($this, 2);
 
@@ -562,6 +579,14 @@ describe('payroll', function (): void {
     });
 
     it('keeps the proportional cut for someone the company has not priced yet', function (): void {
+        AbsencePenaltyRule::factory()->create([
+            'tenant_id' => $this->tenant->id,
+            'min_days' => 1,
+            'max_days' => null,
+            'mode' => AbsencePenaltyRule::MODE_PROPORTIONAL,
+            'amount' => 0,
+            'replaces_proration' => false,
+        ]);
         perAbsentDayCut($this, 0);
         markAbsentDays($this, 2);
 
