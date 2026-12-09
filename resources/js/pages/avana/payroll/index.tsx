@@ -790,26 +790,6 @@ export default function AvanaPayroll({
                         onClick={lockPayroll}
                     />
 
-                    {/* Optional correction step — available after a run, before approval */}
-                    {hasRun && !isApproved && !isLocked && (
-                        <Link
-                            href="/avana/payroll/koreksi"
-                            style={{
-                                marginLeft: 'auto',
-                                display: 'inline-flex',
-                                alignItems: 'center',
-                                gap: 7,
-                                fontSize: 13,
-                                fontWeight: 600,
-                                color: C.primary,
-                                textDecoration: 'none',
-                            }}
-                        >
-                            <AIcon name="pencil" size={15} color={C.primary} />
-                            Perlu koreksi?
-                        </Link>
-                    )}
-
                     {/* Authorized unlock — reopens a finalized period for adjustment */}
                     {isLocked && (
                         <button
