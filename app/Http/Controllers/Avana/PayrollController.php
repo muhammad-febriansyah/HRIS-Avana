@@ -1373,9 +1373,11 @@ class PayrollController extends Controller
     }
 
     /**
-     * Update a draft (or still-calculated) payroll period's name and date
-     * range. Refused once its latest run is approved/locked — the figures are
-     * already committed — and for THR periods, which the generator owns.
+     * Update a draft (or still-calculated) payroll period's name, cycle and
+     * date range. Refused once its latest run is approved/locked — the figures
+     * are already committed — and for THR periods, which the generator owns.
+     * The code is regenerated when the cycle or start date moves, since the
+     * code encodes both.
      */
     public function updatePeriod(Request $request, PayrollPeriod $payrollPeriod): RedirectResponse
     {
@@ -1401,6 +1403,7 @@ class PayrollController extends Controller
         // period collapses every prorated salary to 1/25 of itself.
         $data = $request->validate([
             'name' => ['required', 'string', 'max:255'],
+            'cycle' => ['required', Rule::in(self::CYCLES)],
             'start_date' => ['required', 'date'],
             'end_date' => ['required', 'date', 'after:start_date'],
             'pay_date' => ['nullable', 'date'],
@@ -1409,10 +1412,12 @@ class PayrollController extends Controller
         ]);
 
         // Same double-pay guard as storePeriod, minus the period being edited:
-        // its own days must not count as an overlap against itself.
+        // its own days must not count as an overlap against itself. The check
+        // runs against the NEW cycle — moving a period to another cycle moves
+        // it into that cycle's overlap territory.
         $overlapping = PayrollPeriod::forTenant($request->user()->tenant_id)
             ->regular()
-            ->where('cycle', $payrollPeriod->cycle)
+            ->where('cycle', $data['cycle'])
             ->where('id', '!=', $payrollPeriod->id)
             ->whereNotNull('start_date')
             ->whereNotNull('end_date')
@@ -1441,8 +1446,24 @@ class PayrollController extends Controller
             ]);
         }
 
+        // The code encodes cycle + start date, so it follows when either
+        // changes; the period itself is excluded from the uniqueness check.
+        $code = $payrollPeriod->code;
+
+        if ($data['cycle'] !== $payrollPeriod->cycle
+            || $data['start_date'] !== $payrollPeriod->start_date->toDateString()) {
+            $code = $this->generatePeriodCode(
+                $request->user()->tenant_id,
+                $data['cycle'],
+                $data['start_date'],
+                $payrollPeriod->id,
+            );
+        }
+
         $payrollPeriod->update([
+            'code' => $code,
             'name' => $data['name'],
+            'cycle' => $data['cycle'],
             'start_date' => $data['start_date'],
             'end_date' => $data['end_date'],
             'pay_date' => $data['pay_date'] ?? null,
@@ -1457,8 +1478,10 @@ class PayrollController extends Controller
 
     /**
      * Build a unique per-tenant period code from its cycle and start date.
+     * Pass `$excludeId` when editing so the period's own existing code does
+     * not count as a collision against its regenerated one.
      */
-    private function generatePeriodCode(int $tenantId, string $cycle, string $start): string
+    private function generatePeriodCode(int $tenantId, string $cycle, string $start, ?int $excludeId = null): string
     {
         $prefix = ['monthly' => 'MN', 'weekly' => 'WK', 'biweekly' => 'BW'][$cycle] ?? 'PR';
         $base = $prefix.'-'.Carbon::parse($start)->format('Ymd');
@@ -1466,7 +1489,10 @@ class PayrollController extends Controller
         $code = $base;
         $suffix = 1;
 
-        while (PayrollPeriod::forTenant($tenantId)->where('code', $code)->exists()) {
+        while (PayrollPeriod::forTenant($tenantId)
+            ->when($excludeId !== null, fn ($query) => $query->where('id', '!=', $excludeId))
+            ->where('code', $code)
+            ->exists()) {
             $code = $base.'-'.(++$suffix);
         }
 

@@ -469,6 +469,7 @@ it('updates a draft payroll period in place', function (): void {
     actingAs($this->admin)
         ->put("spec-avana/payroll/periods/{$period->id}", [
             'name' => 'Gaji Agustus (revisi)',
+            'cycle' => 'monthly',
             'start_date' => '2026-08-05',
             'end_date' => '2026-08-31',
             'pay_date' => '2026-09-05',
@@ -498,10 +499,93 @@ it('lets an edited period keep its own days without an overlap error', function 
     actingAs($this->admin)
         ->put("spec-avana/payroll/periods/{$period->id}", [
             'name' => 'Agustus 2026',
+            'cycle' => 'monthly',
             'start_date' => '2026-08-01',
             'end_date' => '2026-08-31',
         ])
         ->assertSessionHasNoErrors();
+});
+
+it('regenerates the code when the cycle changes on edit', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'draft',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Agustus 2026',
+            'cycle' => 'weekly',
+            'start_date' => '2026-08-03',
+            'end_date' => '2026-08-09',
+        ])
+        ->assertSessionHasNoErrors();
+
+    $period->refresh();
+
+    expect($period->cycle)->toBe('weekly');
+    expect($period->code)->toBe('WK-20260803');
+});
+
+it('keeps the existing code when neither cycle nor start date changes', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'draft',
+    ]);
+
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Agustus 2026 (revisi)',
+            'cycle' => 'monthly',
+            'start_date' => '2026-08-01',
+            'end_date' => '2026-08-31',
+        ])
+        ->assertSessionHasNoErrors();
+
+    expect($period->refresh()->code)->toBe('MN-20260801');
+});
+
+it('checks overlaps against the new cycle when a period is moved between cycles', function (): void {
+    $period = PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'MN-20260801',
+        'name' => 'Agustus 2026',
+        'cycle' => 'monthly',
+        'start_date' => '2026-08-01',
+        'end_date' => '2026-08-31',
+        'status' => 'draft',
+    ]);
+
+    PayrollPeriod::create([
+        'tenant_id' => $this->tenant->id,
+        'code' => 'WK-20260803',
+        'name' => 'Minggu 1 Agustus',
+        'cycle' => 'weekly',
+        'start_date' => '2026-08-03',
+        'end_date' => '2026-08-09',
+        'status' => 'draft',
+    ]);
+
+    // Moving the monthly period into the weekly cycle lands on the weekly
+    // period's days — refused.
+    actingAs($this->admin)
+        ->put("spec-avana/payroll/periods/{$period->id}", [
+            'name' => 'Agustus 2026',
+            'cycle' => 'weekly',
+            'start_date' => '2026-08-03',
+            'end_date' => '2026-08-09',
+        ])
+        ->assertSessionHasErrors(['start_date']);
 });
 
 it('rejects an edited period that would overlap another period', function (): void {
@@ -528,6 +612,7 @@ it('rejects an edited period that would overlap another period', function (): vo
     actingAs($this->admin)
         ->put("spec-avana/payroll/periods/{$period->id}", [
             'name' => 'Agustus 2026',
+            'cycle' => 'monthly',
             'start_date' => '2026-08-15',
             'end_date' => '2026-09-14',
         ])

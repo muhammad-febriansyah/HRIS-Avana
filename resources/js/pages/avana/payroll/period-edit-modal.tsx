@@ -35,8 +35,8 @@ function FieldErr({ msg }: { msg?: string }) {
 
 /**
  * Edit a payroll period in place, next to where its row actions live. Same
- * fields as the standalone create page, minus the cycle: the period code
- * encodes it, so the dialog shows it read-only.
+ * fields as the standalone create page. Changing the cycle or the start date
+ * regenerates the period code (MN/WK/BW prefix + date) on the server.
  */
 export function PeriodEditModal({
     period,
@@ -47,6 +47,7 @@ export function PeriodEditModal({
 }) {
     const form = useForm({
         name: period.periode,
+        cycle: period.cycle,
         start_date: period.start_date ?? '',
         end_date: period.end_date ?? '',
         pay_date: period.pay_date ?? '',
@@ -57,7 +58,7 @@ export function PeriodEditModal({
     const serverError = (errors as Record<string, string | undefined>).payroll;
 
     /** Auto-fill the end date when the cycle implies a fixed window. */
-    const applyCycleWindow = (start: string) => {
+    const applyCycleWindow = (cycle: string, start: string) => {
         if (!start) {
             return;
         }
@@ -72,9 +73,9 @@ export function PeriodEditModal({
         const addDays = (n: number) =>
             format(new Date(year, month - 1, day + n));
 
-        if (period.cycle === 'weekly') {
+        if (cycle === 'weekly') {
             setData('end_date', addDays(6));
-        } else if (period.cycle === 'biweekly') {
+        } else if (cycle === 'biweekly') {
             setData('end_date', addDays(13));
         } else {
             // Day 0 of the next month is the last day of this one.
@@ -96,7 +97,7 @@ export function PeriodEditModal({
     // prorated salary with it — the 66-thousand-rupiah mystery from the
     // create page applies here verbatim.
     const shortMonthly =
-        period.cycle === 'monthly' && rangeDays !== null && rangeDays < 21;
+        data.cycle === 'monthly' && rangeDays !== null && rangeDays < 21;
 
     const submit = () => {
         form.put(
@@ -199,14 +200,13 @@ export function PeriodEditModal({
                         <div>
                             <label style={label}>Siklus</label>
                             <select
-                                value={period.cycle}
-                                disabled
-                                style={{
-                                    ...input,
-                                    cursor: 'not-allowed',
-                                    opacity: 0.6,
-                                    color: C.muted,
+                                value={data.cycle}
+                                onChange={(e) => {
+                                    const nextCycle = e.target.value;
+                                    setData('cycle', nextCycle);
+                                    applyCycleWindow(nextCycle, data.start_date);
                                 }}
+                                style={{ ...input, cursor: 'pointer' }}
                             >
                                 <option value="monthly">Bulanan</option>
                                 <option value="weekly">Mingguan</option>
@@ -219,8 +219,9 @@ export function PeriodEditModal({
                                     marginTop: 5,
                                 }}
                             >
-                                Siklus menentukan kode periode — tidak bisa
-                                diubah.
+                                Mengganti siklus ikut mengganti kelompok
+                                karyawan yang dibayar periode ini — kode
+                                periode menyesuaikan otomatis.
                             </div>
                         </div>
                         <div>
@@ -241,7 +242,7 @@ export function PeriodEditModal({
                                 value={data.start_date}
                                 onChange={(nextValue) => {
                                     setData('start_date', nextValue);
-                                    applyCycleWindow(nextValue);
+                                    applyCycleWindow(data.cycle, nextValue);
                                 }}
                                 placeholder="Pilih tanggal"
                                 width="100%"
